@@ -81,6 +81,7 @@ sealed interface Screen {
     data class Swipe(val videos: Boolean) : Screen
     data class Editor(val mediaId: Long) : Screen
     data object Wallpapers : Screen
+    data class VideoEditor(val mediaId: Long) : Screen
 }
 
 sealed interface UiEvent {

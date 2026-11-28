@@ -159,6 +159,7 @@ private fun Navigation(vm: GalleryViewModel, partial: Boolean, onRequestMore: ()
                 is Screen.Swipe -> SwipeScreen(vm, screen.videos)
                 is Screen.Editor -> EditorScreen(vm, screen.mediaId)
                 Screen.Wallpapers -> WallpapersScreen(vm)
+                is Screen.VideoEditor -> VideoEditorScreen(vm, screen.mediaId)
             }
         }
     }

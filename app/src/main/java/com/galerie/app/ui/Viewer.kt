@@ -229,7 +229,11 @@ fun ViewerScreen(vm: GalleryViewModel, source: Source, startId: Long) {
                         vm.setFavorite(listOf(current), !current.isFavorite)
                     }
                     ViewerAction(Icons.Filled.Edit, "Modifier") {
-                        if (current.isVideo || current.isGif) Actions.edit(ctx, current) else vm.push(Screen.Editor(current.id))
+                        when {
+                            current.isVideo -> vm.push(Screen.VideoEditor(current.id))
+                            current.isGif -> Actions.edit(ctx, current)
+                            else -> vm.push(Screen.Editor(current.id))
+                        }
                     }
                     ViewerAction(Icons.Filled.Delete, "Supprimer") { vm.trashItems(listOf(current)) }
                     Box {
