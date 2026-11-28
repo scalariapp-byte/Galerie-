@@ -50,7 +50,7 @@ data class Settings(
     val filter: Filter = Filter.ALL,
     val columns: Int = 4,
     val theme: ThemeMode = ThemeMode.SYSTEM,
-    val autoplay: Boolean = true,
+    val autoplay: Boolean = false,
     val loopVideos: Boolean = true,
     val albumSort: AlbumSort = AlbumSort.RECENT,
     val hiddenAlbums: Set<Long> = emptySet(),
@@ -117,6 +117,8 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     var tab by mutableIntStateOf(0)
     var selection by mutableStateOf<Set<Long>>(emptySet())
     var lastViewedId by mutableStateOf<Long?>(null)
+    var shareItems by mutableStateOf<List<Media>?>(null)
+    fun share(items: List<Media>) { if (items.isNotEmpty()) shareItems = items }
 
     val timeline: StateFlow<List<Media>> = combine(all, settings.map { it.queryOnly() }.distinctUntilChanged()) { a, s -> resolve(Source.Timeline, a, emptyList(), s) }
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -360,7 +362,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         settings.value = s
         prefs.edit()
             .putString("sort", s.sort.name).putBoolean("asc", s.ascending).putString("filter", s.filter.name)
-            .putInt("cols", s.columns).putString("theme", s.theme.name).putBoolean("autoplay", s.autoplay)
+            .putInt("cols", s.columns).putString("theme", s.theme.name).putBoolean("autoplay2", s.autoplay)
             .putBoolean("loop", s.loopVideos).putString("albumSort", s.albumSort.name)
             .putStringSet("hidden", s.hiddenAlbums.map { it.toString() }.toSet())
             .putInt("slide", s.slideshowSeconds).putBoolean("dyn", s.dynamicColor).putBoolean("panelLeft", s.panelLeft)
@@ -376,7 +378,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             filter = e("filter", d.filter, Filter.entries.toTypedArray()),
             columns = prefs.getInt("cols", d.columns),
             theme = e("theme", d.theme, ThemeMode.entries.toTypedArray()),
-            autoplay = prefs.getBoolean("autoplay", d.autoplay),
+            autoplay = prefs.getBoolean("autoplay2", d.autoplay),
             loopVideos = prefs.getBoolean("loop", d.loopVideos),
             albumSort = e("albumSort", d.albumSort, AlbumSort.entries.toTypedArray()),
             hiddenAlbums = prefs.getStringSet("hidden", emptySet())!!.mapNotNull { it.toLongOrNull() }.toSet(),

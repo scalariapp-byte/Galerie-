@@ -223,7 +223,7 @@ fun ViewerScreen(vm: GalleryViewModel, source: Source, startId: Long) {
                     ViewerAction(Icons.Filled.RestoreFromTrash, "Restaurer") { vm.restore(listOf(current)) }
                     ViewerAction(Icons.Filled.DeleteForever, "Supprimer") { vm.deleteForever(listOf(current)) }
                 } else {
-                    ViewerAction(Icons.Filled.Share, "Partager") { Actions.share(ctx, listOf(current)) }
+                    ViewerAction(Icons.Filled.Share, "Partager") { vm.share(listOf(current)) }
                     ViewerAction(if (current.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "Favori",
                         tint = if (current.isFavorite) Color(0xFFFF5370) else Color.White) {
                         vm.setFavorite(listOf(current), !current.isFavorite)

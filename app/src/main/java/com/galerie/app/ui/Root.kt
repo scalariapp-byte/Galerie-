@@ -131,6 +131,7 @@ private fun Navigation(vm: GalleryViewModel, partial: Boolean, onRequestMore: ()
         if (vm.selection.isNotEmpty()) vm.selection = emptySet() else vm.pop()
     }
     val target = keys.last() to vm.stack.last()
+    vm.shareItems?.let { ShareSheet(it) { vm.shareItems = null } }
     AnimatedContent(
         targetState = target,
         contentKey = { it.first },

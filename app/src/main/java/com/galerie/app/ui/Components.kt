@@ -116,7 +116,7 @@ fun SelectionBottomBar(vm: GalleryViewModel, trashMode: Boolean, floating: Boole
                 BarAction(Icons.Filled.RestoreFromTrash, "Restaurer") { vm.restore(selected) }
                 BarAction(Icons.Filled.DeleteForever, "Supprimer", MaterialTheme.colorScheme.error) { vm.deleteForever(selected) }
             } else {
-                BarAction(Icons.Filled.Share, "Partager") { Actions.share(ctx, selected) }
+                BarAction(Icons.Filled.Share, "Partager") { vm.share(selected) }
                 val allFav = selected.isNotEmpty() && selected.all { it.isFavorite }
                 BarAction(if (allFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "Favori") {
                     vm.setFavorite(selected, !allFav)

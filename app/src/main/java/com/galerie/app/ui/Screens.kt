@@ -880,6 +880,16 @@ fun SettingsScreen(vm: GalleryViewModel) {
                     },
                 )
             }
+            item { Section("Partage") }
+            item {
+                var open by remember { mutableStateOf(false) }
+                ListItem(
+                    headlineContent = { Text("Applis de partage") },
+                    supportingContent = { Text("Choisir les applis affichées quand tu partages (les autres restent dans « Autres applis »)") },
+                    modifier = Modifier.clickable { open = true },
+                )
+                if (open) ShareAppsDialog { open = false }
+            }
             item { Section("Vidéos") }
             item { SwitchRow("Lecture automatique", "Lancer la vidéo à l'ouverture", s.autoplay) { v -> vm.update { it.copy(autoplay = v) } } }
             item { SwitchRow("Lecture en boucle", null, s.loopVideos) { v -> vm.update { it.copy(loopVideos = v) } } }
