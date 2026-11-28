@@ -115,13 +115,6 @@ fun ShareSheet(items: List<Media>, onDismiss: () -> Unit) {
                     onDismiss()
                 }) { Image(img, null, Modifier.size(52.dp)) }
             }
-            item {
-                AppTile("Autres applis…", onClick = { Actions.share(ctx, items); onDismiss() }) {
-                    Box(Modifier.size(52.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.MoreHoriz, null)
-                    }
-                }
-            }
         }
     }
 }
