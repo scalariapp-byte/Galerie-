@@ -81,7 +81,7 @@ fun SwipeScreen(vm: GalleryViewModel, videos: Boolean) {
     var kept by remember { mutableStateOf(vm.keptIds()) }
     val decided = remember { mutableStateListOf<Pair<Long, Boolean>>() } // (id, garder)
     val decidedIds = decided.map { it.first }.toSet()
-    val queue = remember(all, kept) { all.filter { it.isVideo == videos && it.id !in kept }.sortedByDescending { it.date } }
+    val queue = remember(all, kept) { all.filter { it.isVideo == videos && it.id !in kept && !it.relativePath.startsWith(WALLPAPER_PATH, true) }.sortedByDescending { it.date } }
     val remaining = queue.filter { it.id !in decidedIds }
     val current = remaining.firstOrNull()
     val next = remaining.getOrNull(1)

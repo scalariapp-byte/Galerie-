@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.outlined.Info
@@ -115,6 +117,7 @@ import com.galerie.app.data.MediaRepository
 import com.galerie.app.data.Thumb
 import com.galerie.app.data.thumbKey
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.coil.ZoomableAsyncImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
@@ -147,6 +150,13 @@ fun ViewerScreen(vm: GalleryViewModel, source: Source, startId: Long) {
     val player = rememberPlayer(settings.loopVideos && !slideshow)
 
     ImmersiveMode(chrome && !slideshow)
+    val actV = ctx.findActivity()
+    DisposableEffect(Unit) {
+        onDispose {
+            actV?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            actV?.window?.let { w -> val lp = w.attributes; lp.screenBrightness = -1f; w.attributes = lp }
+        }
+    }
     val view = LocalView.current
     DisposableEffect(slideshow) {
         view.keepScreenOn = slideshow
@@ -366,18 +376,86 @@ private fun VideoPage(m: Media, active: Boolean, player: ExoPlayer, autoplay: Bo
         if (!active || !ready) {
             AsyncImage(Thumb(m.uri, m.dateModified), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
         }
+        // Gestes du lecteur : double appui ±10 s, appui long = 2×, glisser vertical = luminosité (gauche) / volume (droite)
+        val ctxV = LocalContext.current
+        val audio = remember { ctxV.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
+        val window = remember { ctxV.findActivity()?.window }
+        var seekHint by remember { mutableStateOf<Pair<Boolean, Int>?>(null) } // (avance ?, secondes cumulées)
+        var levelHint by remember { mutableStateOf<Pair<Boolean, Float>?>(null) } // (volume ?, niveau 0..1)
+        var fast by remember { mutableStateOf(false) }
+        val scopeV = androidx.compose.runtime.rememberCoroutineScope()
+        LaunchedEffect(seekHint) { if (seekHint != null) { delay(700); seekHint = null } }
+        LaunchedEffect(levelHint) { if (levelHint != null) { delay(900); levelHint = null } }
         Box(
-            Modifier.fillMaxSize().pointerInput(m.id, active) {
-                detectTapGestures(
-                    onTap = { onTap() },
-                    onDoubleTap = { o ->
-                        if (active) {
-                            val delta = if (o.x < size.width / 2) -10_000L else 10_000L
-                            player.seekTo((player.currentPosition + delta).coerceAtLeast(0))
+            Modifier.fillMaxSize()
+                .pointerInput(m.id, active) {
+                    detectTapGestures(
+                        onTap = { onTap() },
+                        onDoubleTap = { o ->
+                            if (active) {
+                                val fwd = o.x >= size.width / 2
+                                player.seekTo((player.currentPosition + if (fwd) 10_000L else -10_000L).coerceAtLeast(0))
+                                val prev = seekHint
+                                seekHint = fwd to (if (prev != null && prev.first == fwd) prev.second + 10 else 10)
+                            }
+                        },
+                        onPress = {
+                            if (active) {
+                                val job = scopeV.launch {
+                                    delay(450)
+                                    if (player.isPlaying) { fast = true; player.setPlaybackSpeed(2f) }
+                                }
+                                tryAwaitRelease()
+                                job.cancel()
+                                if (fast) { fast = false; player.setPlaybackSpeed(1f) }
+                            }
+                        },
+                    )
+                }
+                .pointerInput(m.id, active) {
+                    var right = false
+                    detectVerticalDragGestures(
+                        onDragStart = { o -> right = o.x > size.width / 2 },
+                    ) { ch, dy ->
+                        if (!active) return@detectVerticalDragGestures
+                        ch.consume()
+                        val delta = -dy / size.height * 1.6f
+                        if (right) {
+                            val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                            val cur = (levelHint?.takeIf { it.first }?.second ?: (audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / max))
+                            val nv = (cur + delta).coerceIn(0f, 1f)
+                            audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (nv * max).toInt(), 0)
+                            levelHint = true to nv
+                        } else window?.let { w ->
+                            val lp = w.attributes
+                            val cur = if (lp.screenBrightness < 0) 0.5f else lp.screenBrightness
+                            val nv = (cur + delta).coerceIn(0.02f, 1f)
+                            lp.screenBrightness = nv
+                            w.attributes = lp
+                            levelHint = false to nv
                         }
-                    },
-                )
-            },
+                    }
+                },
+        )
+        seekHint?.let { (fwd, s) ->
+            Text(
+                if (fwd) "$s s »" else "« $s s", color = Color.White, fontWeight = FontWeight.Bold, fontSize = fixedSp(18f),
+                modifier = Modifier.align(if (fwd) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 40.dp)
+                    .background(Color(0x66000000), CircleShape).padding(horizontal = 18.dp, vertical = 10.dp),
+            )
+        }
+        levelHint?.let { (vol, lvl) ->
+            Column(
+                Modifier.align(Alignment.TopCenter).padding(top = 90.dp).background(Color(0x99000000), RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(if (vol) "Volume ${(lvl * 100).toInt()} %" else "Luminosité ${(lvl * 100).toInt()} %", color = Color.White, fontSize = fixedSp(13f))
+                androidx.compose.material3.LinearProgressIndicator(progress = { lvl }, modifier = Modifier.padding(top = 6.dp).width(140.dp))
+            }
+        }
+        if (fast) Text(
+            "2× ▶▶", color = Color.White, fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 90.dp).background(Color(0x99000000), CircleShape).padding(horizontal = 14.dp, vertical = 6.dp),
         )
         if (active) VideoControls(player, controls)
         else Icon(Icons.Filled.PlayCircle, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.Center).size(72.dp))
@@ -432,6 +510,13 @@ private fun BoxScope.VideoControls(player: ExoPlayer, visible: Boolean) {
                         player.setPlaybackSpeed(speed)
                     }.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
+                val act = LocalContext.current.findActivity()
+                IconButton({
+                    act?.requestedOrientation =
+                        if (act?.requestedOrientation == android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+                            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }) { Icon(Icons.Filled.ScreenRotation, "Pivoter", tint = Color.White) }
                 IconButton({ muted = !muted; player.volume = if (muted) 0f else 1f }) {
                     Icon(if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, "Son", tint = Color.White)
                 }
