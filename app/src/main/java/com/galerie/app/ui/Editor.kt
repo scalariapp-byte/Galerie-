@@ -41,6 +41,9 @@ import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -284,7 +287,7 @@ private fun crop(src: Bitmap, r: Rect): Bitmap {
     return Bitmap.createBitmap(src, x, y, w, h)
 }
 
-private fun render(ctx: Context, m: Media, rot: Int, flip: Boolean, angle: Float, rect: Rect, adj: Adjust, strokes: List<PenStroke>, texts: List<TextItem>): Bitmap {
+private fun render(ctx: Context, m: Media, rot: Int, flip: Boolean, angle: Float, rect: Rect, adj: Adjust, strokes: List<PenStroke>, texts: List<TextItem>, pro: Pro = Pro()): Bitmap {
     var base = crop(rotateFlip(decode(ctx, m, 4096), rot, flip, angle), rect)
     if (adj.blur > 0f) {
         // Flou : réduction puis agrandissement filtré
@@ -295,6 +298,7 @@ private fun render(ctx: Context, m: Media, rot: Int, flip: Boolean, angle: Float
     val out = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
     val c = Canvas(out)
     c.drawBitmap(base, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(colorMatrix(adj)) })
+    applyPro(out, pro)
     if (adj.vignette > 0f) {
         val r = max(out.width, out.height) * 0.75f
         c.drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), Paint().apply {
@@ -375,7 +379,14 @@ fun overwriteOriginal(ctx: Context, m: Media, bmp: Bitmap): Boolean = runCatchin
 
 // ---------------- Écran ----------------
 
-private enum class Tool(val label: String) { CROP("Recadrer"), DRAW("Dessiner"), ADJUST("Ajuster"), FILTER("Filtres") }
+private enum class Tool(val label: String, val h: Int) {
+    CROP("Recadrer", 132), DRAW("Dessiner", 150), ADJUST("Ajuster", 110), LIGHT("Lumière", 214), COLOR("Couleur", 170), FILTER("Filtres", 132)
+}
+private enum class LightParam(val label: String) { HIGHLIGHTS("Hautes lumières"), SHADOWS("Ombres"), WHITES("Blancs"), BLACKS("Noirs"), SHARPEN("Netteté"), CURVE("Courbe") }
+private data class Snap(
+    val rot: Int, val flip: Boolean, val angle: Float, val rect: Rect, val ratio: Float, val adj: Adjust, val pro: Pro,
+    val strokes: List<PenStroke>, val texts: List<TextItem>,
+)
 private val Palette = listOf(Color.White, Color.Black, Color(0xFFFF4D4D), Color(0xFFFFC83D), Color(0xFF3DDC84), Color(0xFF4DA3FF), Color(0xFFB07CFF), Color(0xFFFF6FB5))
 private enum class Param(val label: String, val bipolar: Boolean = true) {
     EXPOSURE("Exposition"), BRIGHT("Luminosité"), CONTRAST("Contraste"), SAT("Saturation"),
@@ -420,19 +431,58 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
     var rect by remember { mutableStateOf(FullRect) }
     var ratio by remember { mutableFloatStateOf(0f) }
     var adj by remember { mutableStateOf(Adjust()) }
+    var pro by remember { mutableStateOf(Pro()) }
+    var lightParam by remember { mutableStateOf(LightParam.HIGHLIGHTS) }
+    var curveCh by remember { mutableIntStateOf(0) }
+    var band by remember { mutableIntStateOf(0) }
+    var showOriginal by remember { mutableStateOf(false) }
+    var showHisto by remember { mutableStateOf(true) }
     var tool by remember { mutableStateOf(Tool.ADJUST) }
     var param by remember { mutableStateOf(Param.BRIGHT) }
     var saving by remember { mutableStateOf(false) }
     var askSave by remember { mutableStateOf(false) }
     var askQuit by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val changed = rot != 0 || flip || angle != 0f || rect != FullRect || adj != Adjust() || strokes.isNotEmpty() || texts.isNotEmpty()
+    val changed = rot != 0 || flip || angle != 0f || rect != FullRect || adj != Adjust() || strokes.isNotEmpty() || texts.isNotEmpty() || !pro.isDefault
 
     BackHandler { if (changed) askQuit = true else vm.pop() }
 
     val rotated = remember(preview, rot, flip, angle) { preview?.let { rotateFlip(it, rot, flip, angle) } }
     val cropped = remember(rotated, rect) { rotated?.let { crop(it, rect) } }
     val filter = remember(adj) { ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(colorMatrix(adj))) }
+    // Aperçu calculé (matrice + réglages pro) et histogramme, en arrière-plan
+    var processed by remember { mutableStateOf<Bitmap?>(null) }
+    var histo by remember { mutableStateOf<FloatArray?>(null) }
+    LaunchedEffect(cropped, adj, pro) {
+        val src = cropped ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(40)
+        val res = withContext(Dispatchers.Default) {
+            val sc = min(1f, 1100f / max(src.width, src.height))
+            val small = if (sc < 1f) Bitmap.createScaledBitmap(src, (src.width * sc).toInt().coerceAtLeast(1), (src.height * sc).toInt().coerceAtLeast(1), true) else src
+            val b = Bitmap.createBitmap(small.width, small.height, Bitmap.Config.ARGB_8888)
+            Canvas(b).drawBitmap(small, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(colorMatrix(adj)) })
+            applyPro(b, pro)
+            b to histogram(b)
+        }
+        processed = if (pro.isDefault) null else res.first
+        histo = res.second
+    }
+    // Historique annuler / rétablir
+    val snap = Snap(rot, flip, angle, rect, ratio, adj, pro, strokes.toList(), texts.toList())
+    val history = remember { androidx.compose.runtime.mutableStateListOf(snap) }
+    var hIndex by remember { mutableIntStateOf(0) }
+    LaunchedEffect(snap) {
+        kotlinx.coroutines.delay(350)
+        if (snap != history.getOrNull(hIndex)) {
+            while (history.size > hIndex + 1) history.removeAt(history.lastIndex)
+            history.add(snap); hIndex = history.lastIndex
+            if (history.size > 60) { history.removeAt(0); hIndex-- }
+        }
+    }
+    fun restore(sn: Snap) {
+        rot = sn.rot; flip = sn.flip; angle = sn.angle; rect = sn.rect; ratio = sn.ratio; adj = sn.adj; pro = sn.pro
+        strokes.clear(); strokes.addAll(sn.strokes); texts.clear(); texts.addAll(sn.texts)
+    }
 
     fun setRatio(r: Float) {
         ratio = r
@@ -446,8 +496,18 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
     Column(Modifier.fillMaxSize().background(Color(0xFF0B0910)).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ if (changed) askQuit = true else vm.pop() }) { Icon(Icons.Filled.Close, "Fermer", tint = Color.White) }
-            Text("Modifier", color = Color.White, fontWeight = FontWeight.Bold, fontSize = fixedSp(17f), modifier = Modifier.weight(1f))
-            IconButton({ rot = 0; flip = false; angle = 0f; rect = FullRect; ratio = 0f; adj = Adjust(); strokes.clear(); texts.clear() }, enabled = changed) {
+            Spacer(Modifier.weight(1f))
+            val dim = Color.White.copy(alpha = 0.3f)
+            IconButton({ hIndex--; restore(history[hIndex]) }, enabled = hIndex > 0) { Icon(Icons.AutoMirrored.Filled.Undo, "Annuler", tint = if (hIndex > 0) Color.White else dim) }
+            IconButton({ hIndex++; restore(history[hIndex]) }, enabled = hIndex < history.lastIndex) { Icon(Icons.AutoMirrored.Filled.Redo, "Rétablir", tint = if (hIndex < history.lastIndex) Color.White else dim) }
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).pointerInput(Unit) {
+                    detectTapGestures(onPress = { showOriginal = true; tryAwaitRelease(); showOriginal = false })
+                },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.Compare, "Maintenir pour voir l'original", tint = if (showOriginal) MaterialTheme.colorScheme.primary else Color.White) }
+            IconButton({ showHisto = !showHisto }) { Icon(Icons.Filled.BarChart, "Histogramme", tint = if (showHisto) MaterialTheme.colorScheme.primary else Color.White) }
+            IconButton({ rot = 0; flip = false; angle = 0f; rect = FullRect; ratio = 0f; adj = Adjust(); pro = Pro(); strokes.clear(); texts.clear() }, enabled = changed) {
                 Icon(Icons.Filled.RestartAlt, "Réinitialiser", tint = if (changed) Color.White else Color.White.copy(alpha = 0.3f))
             }
             IconButton({ askSave = true }, enabled = changed && !saving) {
@@ -458,6 +518,13 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
         Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
             when {
                 preview == null || saving -> CircularProgressIndicator()
+                showOriginal -> {
+                    val o = remember(preview) { preview!!.asImageBitmap() }
+                    Box {
+                        Image(o, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                        Text("Original", color = Color.White, fontSize = fixedSp(12f), modifier = Modifier.align(Alignment.TopCenter).background(Color(0xCC000000), CircleShape).padding(horizontal = 12.dp, vertical = 4.dp))
+                    }
+                }
                 tool == Tool.CROP && rotated != null -> CropView(rotated, rect, ratio, filter) { rect = it }
                 cropped != null -> {
                     val img = remember(cropped) { cropped.asImageBitmap() }
@@ -468,8 +535,10 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
                     val grain = adj.grain
                     val noise = remember { Noise.asImageBitmap() }
                     Box(Modifier.aspectRatio(cropped.width.toFloat() / cropped.height)) {
+                    val shown = processed
+                    val shownImg = remember(shown) { shown?.asImageBitmap() }
                     Image(
-                        img, null, contentScale = ContentScale.Fit, colorFilter = filter,
+                        shownImg ?: img, null, contentScale = ContentScale.Fit, colorFilter = if (shownImg != null) null else filter,
                         modifier = Modifier.fillMaxSize()
                             .then(if (adj.blur > 0f && android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur((adj.blur * 24).dp) else Modifier)
                             .drawWithContent {
@@ -551,6 +620,13 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
                             }
                         }
                     }
+                    val hg = histo
+                    if (showHisto && hg != null) ComposeCanvas(
+                        Modifier.align(Alignment.TopStart).padding(6.dp).size(110.dp, 46.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x99000000)),
+                    ) {
+                        val bw = size.width / hg.size
+                        hg.forEachIndexed { i, v -> drawRect(Color.White.copy(alpha = 0.75f), Offset(i * bw, size.height * (1 - v)), Size(bw, size.height * v)) }
+                    }
                     if (picking) Text(
                         "Touche l'image pour prendre la couleur", color = Color.White, fontSize = fixedSp(12f),
                         modifier = Modifier.align(Alignment.TopCenter).padding(8.dp).background(Color(0xCC000000), CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
@@ -561,7 +637,7 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
         }
 
         // Outils de l'onglet courant
-        Box(Modifier.fillMaxWidth().height(132.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(tool.h.dp), contentAlignment = Alignment.Center) {
             when (tool) {
                 Tool.CROP -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -623,6 +699,57 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
                     }
                     Text("Touche la valeur pour remettre à zéro", color = Color.White.copy(alpha = 0.5f), fontSize = fixedSp(11f))
                 }
+                Tool.LIGHT -> Column(Modifier.padding(horizontal = 16.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(LightParam.entries.toList()) { lp -> FilterChip(lightParam == lp, { lightParam = lp }, { Text(lp.label, fontSize = fixedSp(12f)) }) }
+                    }
+                    if (lightParam == LightParam.CURVE) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("RVB" to Color.White, "R" to Color(0xFFFF5A5A), "V" to Color(0xFF4CD964), "B" to Color(0xFF4DA3FF)).forEachIndexed { i, (l, col) ->
+                                Text(
+                                    l, color = if (curveCh == i) Color.Black else col, fontSize = fixedSp(12f), fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clip(CircleShape).background(if (curveCh == i) col else Color.White.copy(alpha = 0.08f)).clickable { curveCh = i }.padding(horizontal = 12.dp, vertical = 5.dp),
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            TextButton({ pro = pro.copy(curves = pro.curves.toMutableList().also { it[curveCh] = listOf(0.25f, 0.5f, 0.75f) }) }) { Text("Réinit.", fontSize = fixedSp(12f)) }
+                        }
+                        CurveEditor(pro.curves[curveCh], listOf(Color.White, Color(0xFFFF5A5A), Color(0xFF4CD964), Color(0xFF4DA3FF))[curveCh]) { ys ->
+                            pro = pro.copy(curves = pro.curves.toMutableList().also { it[curveCh] = ys })
+                        }
+                    } else {
+                        val v = when (lightParam) { LightParam.HIGHLIGHTS -> pro.highlights; LightParam.SHADOWS -> pro.shadows; LightParam.WHITES -> pro.whites; LightParam.BLACKS -> pro.blacks; else -> pro.sharpen }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 24.dp)) {
+                            Slider(v, { n ->
+                                pro = when (lightParam) {
+                                    LightParam.HIGHLIGHTS -> pro.copy(highlights = n); LightParam.SHADOWS -> pro.copy(shadows = n)
+                                    LightParam.WHITES -> pro.copy(whites = n); LightParam.BLACKS -> pro.copy(blacks = n); else -> pro.copy(sharpen = n)
+                                }
+                            }, valueRange = if (lightParam == LightParam.SHARPEN) 0f..1f else -1f..1f, modifier = Modifier.weight(1f))
+                            Text("${(v * 100).toInt()}", color = Color.White, fontSize = fixedSp(12f), modifier = Modifier.width(40.dp))
+                        }
+                    }
+                }
+                Tool.COLOR -> Column(Modifier.padding(horizontal = 16.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        HslBands.forEachIndexed { i, (_, hueDeg) ->
+                            val col = Color(android.graphics.Color.HSVToColor(floatArrayOf(hueDeg, 0.85f, 1f)))
+                            val modified = (0..2).any { pro.hsl[i * 3 + it] != 0f }
+                            Box(
+                                Modifier.weight(1f).aspectRatio(1f).clip(CircleShape).background(col)
+                                    .border(if (band == i) 3.dp else if (modified) 1.5.dp else 0.dp, if (band == i) Color.White else Color.White.copy(alpha = 0.6f), CircleShape)
+                                    .clickable { band = i },
+                            )
+                        }
+                    }
+                    Text(HslBands[band].first, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = fixedSp(13f), modifier = Modifier.padding(top = 4.dp))
+                    listOf("Teinte", "Saturation", "Luminance").forEachIndexed { j, label ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, color = Color.White.copy(alpha = 0.8f), fontSize = fixedSp(12f), modifier = Modifier.width(80.dp))
+                            Slider(pro.hsl[band * 3 + j], { n -> pro = pro.copy(hsl = pro.hsl.toMutableList().also { it[band * 3 + j] = n }) }, valueRange = -1f..1f, modifier = Modifier.weight(1f).height(34.dp))
+                        }
+                    }
+                }
                 Tool.FILTER -> Column {
                     val thumb = remember(cropped) { cropped?.let { Bitmap.createScaledBitmap(it, 120, (120f * it.height / it.width).toInt().coerceAtLeast(1), true).asImageBitmap() } }
                     if (adj.filter != PhotoFilter.NONE) Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -649,14 +776,14 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
             }
         }
 
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Tool.entries.forEach { t ->
+        LazyRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+            items(Tool.entries.toList()) { t ->
                 Text(
                     t.label, fontSize = fixedSp(14f), fontWeight = FontWeight.SemiBold,
                     color = if (tool == t) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f),
                     modifier = Modifier.clip(CircleShape)
                         .background(if (tool == t) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
-                        .clickable { tool = t }.padding(horizontal = 16.dp, vertical = 8.dp),
+                        .clickable { tool = t }.padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
         }
@@ -666,7 +793,7 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
         askSave = false
         saving = true
         scope.launch {
-            val bmp = withContext(Dispatchers.Default) { runCatching { render(ctx, m, rot, flip, angle, rect, adj, strokes.toList(), texts.toList()) }.getOrNull() }
+            val bmp = withContext(Dispatchers.Default) { runCatching { render(ctx, m, rot, flip, angle, rect, adj, strokes.toList(), texts.toList(), pro) }.getOrNull() }
             if (bmp == null) { saving = false; vm.toast("Échec de l'enregistrement"); return@launch }
             if (replace) {
                 vm.overwrite(m, bmp)
@@ -843,4 +970,43 @@ fun ColorPickerDialog(initial: Color, onDismiss: () -> Unit, onEyedropper: () ->
         confirmButton = { TextButton({ onPick(color) }) { Text("OK") } },
         dismissButton = { TextButton(onDismiss) { Text("Annuler") } },
     )
+}
+
+
+/** Éditeur de courbe : 3 points déplaçables verticalement, grille, diagonale de référence. */
+@Composable
+private fun CurveEditor(ys: List<Float>, color: Color, onChange: (List<Float>) -> Unit) {
+    var cur by remember(ys) { mutableStateOf(ys) }
+    var drag by remember { mutableIntStateOf(-1) }
+    ComposeCanvas(
+        Modifier.fillMaxWidth().height(130.dp).padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.05f))
+            .pointerInput(ys) {
+                detectDragGestures(
+                    onDragStart = { p -> drag = (0..2).minBy { abs((it + 1) * 0.25f * size.width - p.x) } },
+                    onDragEnd = { drag = -1; onChange(cur) },
+                ) { ch, _ ->
+                    ch.consume()
+                    val i = drag
+                    if (i >= 0) cur = cur.toMutableList().also { it[i] = (1f - ch.position.y / size.height).coerceIn(0f, 1f) }
+                }
+            },
+    ) {
+        for (g in 1..3) {
+            drawLine(Color.White.copy(alpha = 0.1f), Offset(size.width * g / 4, 0f), Offset(size.width * g / 4, size.height))
+            drawLine(Color.White.copy(alpha = 0.1f), Offset(0f, size.height * g / 4), Offset(size.width, size.height * g / 4))
+        }
+        drawLine(Color.White.copy(alpha = 0.2f), Offset(0f, size.height), Offset(size.width, 0f))
+        val lut = curveLut(cur)
+        val path = androidx.compose.ui.graphics.Path()
+        for (i in 0..255) {
+            val x = i / 255f * size.width; val y = (1 - lut[i]) * size.height
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, color, style = Stroke(2.5.dp.toPx()))
+        cur.forEachIndexed { i, v ->
+            val c = Offset((i + 1) * 0.25f * size.width, (1 - v) * size.height)
+            drawCircle(color, if (drag == i) 9.dp.toPx() else 7.dp.toPx(), c)
+            drawCircle(Color.Black, 3.dp.toPx(), c)
+        }
+    }
 }
