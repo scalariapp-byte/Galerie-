@@ -41,6 +41,12 @@ import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -379,8 +385,10 @@ fun overwriteOriginal(ctx: Context, m: Media, bmp: Bitmap): Boolean = runCatchin
 
 // ---------------- Écran ----------------
 
-private enum class Tool(val label: String, val h: Int) {
-    CROP("Recadrer", 132), DRAW("Dessiner", 150), ADJUST("Ajuster", 110), LIGHT("Lumière", 214), COLOR("Couleur", 170), FILTER("Filtres", 132)
+private enum class Tool(val label: String, val h: Int, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    CROP("Recadrer", 150, Icons.Filled.Crop), DRAW("Dessiner", 170, Icons.Filled.Brush),
+    ADJUST("Ajuster", 120, Icons.Filled.Tune), LIGHT("Lumière", 220, Icons.Filled.WbSunny),
+    COLOR("Couleur", 230, Icons.Filled.Palette), FILTER("Filtres", 150, Icons.Filled.AutoAwesome),
 }
 private enum class LightParam(val label: String) { HIGHLIGHTS("Hautes lumières"), SHADOWS("Ombres"), WHITES("Blancs"), BLACKS("Noirs"), SHARPEN("Netteté"), CURVE("Courbe") }
 private data class Snap(
@@ -637,6 +645,17 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
         }
 
         // Outils de l'onglet courant
+        androidx.compose.material3.Surface(
+            color = Color(0xFF17121F),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+        Column {
+        Text(
+            tool.label.uppercase(), color = MaterialTheme.colorScheme.primary, fontSize = fixedSp(11f), fontWeight = FontWeight.Bold,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(1.4f, androidx.compose.ui.unit.TextUnitType.Sp),
+            modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp),
+        )
         Box(Modifier.fillMaxWidth().height(tool.h.dp), contentAlignment = Alignment.Center) {
             when (tool) {
                 Tool.CROP -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -646,16 +665,15 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
                         IconButton({ flip = !flip; rect = FullRect; ratio = 0f; strokes.clear() }) { Icon(Icons.Filled.Flip, "Miroir", tint = Color.White) }
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
-                        items(Ratios) { (label, r) -> FilterChip(ratio == r, { setRatio(r) }, { Text(label, fontSize = fixedSp(12f)) }) }
+                        items(Ratios) { (label, r) -> FilterChip(ratio == r, { setRatio(r) }, { Text(label, fontSize = fixedSp(13f)) }) }
                     }
-                    Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Redresser ${angle.toInt()}°", color = Color.White, fontSize = fixedSp(12f), modifier = Modifier.width(110.dp))
-                        Slider(angle, { angle = (it * 2).toInt() / 2f; strokes.clear() }, valueRange = -45f..45f, modifier = Modifier.weight(1f))
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        LabeledSlider("Redresser", "${angle.toInt()}°", angle, -45f..45f, onReset = { angle = 0f }) { angle = (it * 2).toInt() / 2f; strokes.clear() }
                     }
                 }
                 Tool.DRAW -> Column(Modifier.padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(Brush.entries.toList()) { b -> FilterChip(brush == b, { brush = b }, { Text(b.label, fontSize = fixedSp(12f)) }) }
+                        items(Brush.entries.toList()) { b -> FilterChip(brush == b, { brush = b }, { Text(b.label, fontSize = fixedSp(13f)) }) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         // Couleur actuelle : ouvre le nuancier complet
@@ -679,29 +697,23 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
                         }
                         IconButton({ strokes.clear(); texts.clear() }) { Icon(Icons.Filled.Delete, "Tout effacer", tint = Color.White) }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (brush == Brush.TEXT) "Taille" else "Épaisseur", color = Color.White, fontSize = fixedSp(12f), modifier = Modifier.width(72.dp))
-                        Slider(penSize, { penSize = it }, valueRange = 0.003f..0.05f, modifier = Modifier.weight(1f))
-                    }
+                    LabeledSlider(if (brush == Brush.TEXT) "Taille du texte" else "Épaisseur", "${(penSize * 1000).toInt()}", penSize, 0.003f..0.05f) { penSize = it }
                     if (brush == Brush.TEXT) Text("Touche l'image pour ajouter un texte · glisse un texte pour le déplacer", color = Color.White.copy(alpha = 0.6f), fontSize = fixedSp(11f))
                 }
                 Tool.ADJUST -> Column(Modifier.padding(horizontal = 16.dp)) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(Param.entries.toList()) { p ->
                             val on = adj.get(p) != 0f
-                            FilterChip(param == p, { param = p }, { Text(if (on) "${p.label} •" else p.label, fontSize = fixedSp(12f)) })
+                            FilterChip(param == p, { param = p }, { Text(if (on) "${p.label} •" else p.label, fontSize = fixedSp(13f)) })
                         }
                     }
                     val v = adj.get(param)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Slider(v, { adj = adj.set(param, it) }, valueRange = if (param.bipolar) -1f..1f else 0f..1f, modifier = Modifier.weight(1f))
-                        Text("${(v * 100).toInt()}", color = Color.White, fontSize = fixedSp(12f), modifier = Modifier.width(40.dp).clickable { adj = adj.set(param, 0f) })
-                    }
-                    Text("Touche la valeur pour remettre à zéro", color = Color.White.copy(alpha = 0.5f), fontSize = fixedSp(11f))
+                    Spacer(Modifier.height(10.dp))
+                    LabeledSlider(param.label, signed(v), v, if (param.bipolar) -1f..1f else 0f..1f, onReset = { adj = adj.set(param, 0f) }) { adj = adj.set(param, it) }
                 }
                 Tool.LIGHT -> Column(Modifier.padding(horizontal = 16.dp)) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(LightParam.entries.toList()) { lp -> FilterChip(lightParam == lp, { lightParam = lp }, { Text(lp.label, fontSize = fixedSp(12f)) }) }
+                        items(LightParam.entries.toList()) { lp -> FilterChip(lightParam == lp, { lightParam = lp }, { Text(lp.label, fontSize = fixedSp(13f)) }) }
                     }
                     if (lightParam == LightParam.CURVE) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -719,15 +731,14 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
                         }
                     } else {
                         val v = when (lightParam) { LightParam.HIGHLIGHTS -> pro.highlights; LightParam.SHADOWS -> pro.shadows; LightParam.WHITES -> pro.whites; LightParam.BLACKS -> pro.blacks; else -> pro.sharpen }
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 24.dp)) {
-                            Slider(v, { n ->
-                                pro = when (lightParam) {
-                                    LightParam.HIGHLIGHTS -> pro.copy(highlights = n); LightParam.SHADOWS -> pro.copy(shadows = n)
-                                    LightParam.WHITES -> pro.copy(whites = n); LightParam.BLACKS -> pro.copy(blacks = n); else -> pro.copy(sharpen = n)
-                                }
-                            }, valueRange = if (lightParam == LightParam.SHARPEN) 0f..1f else -1f..1f, modifier = Modifier.weight(1f))
-                            Text("${(v * 100).toInt()}", color = Color.White, fontSize = fixedSp(12f), modifier = Modifier.width(40.dp))
+                        fun setL(n: Float) {
+                            pro = when (lightParam) {
+                                LightParam.HIGHLIGHTS -> pro.copy(highlights = n); LightParam.SHADOWS -> pro.copy(shadows = n)
+                                LightParam.WHITES -> pro.copy(whites = n); LightParam.BLACKS -> pro.copy(blacks = n); else -> pro.copy(sharpen = n)
+                            }
                         }
+                        Spacer(Modifier.height(16.dp))
+                        LabeledSlider(lightParam.label, signed(v), v, if (lightParam == LightParam.SHARPEN) 0f..1f else -1f..1f, onReset = { setL(0f) }) { setL(it) }
                     }
                 }
                 Tool.COLOR -> Column(Modifier.padding(horizontal = 16.dp)) {
@@ -744,17 +755,15 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
                     }
                     Text(HslBands[band].first, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = fixedSp(13f), modifier = Modifier.padding(top = 4.dp))
                     listOf("Teinte", "Saturation", "Luminance").forEachIndexed { j, label ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(label, color = Color.White.copy(alpha = 0.8f), fontSize = fixedSp(12f), modifier = Modifier.width(80.dp))
-                            Slider(pro.hsl[band * 3 + j], { n -> pro = pro.copy(hsl = pro.hsl.toMutableList().also { it[band * 3 + j] = n }) }, valueRange = -1f..1f, modifier = Modifier.weight(1f).height(34.dp))
-                        }
+                        val hv = pro.hsl[band * 3 + j]
+                        fun setH(n: Float) { pro = pro.copy(hsl = pro.hsl.toMutableList().also { it[band * 3 + j] = n }) }
+                        LabeledSlider(label, signed(hv), hv, -1f..1f, compact = true, onReset = { setH(0f) }) { setH(it) }
                     }
                 }
                 Tool.FILTER -> Column {
                     val thumb = remember(cropped) { cropped?.let { Bitmap.createScaledBitmap(it, 120, (120f * it.height / it.width).toInt().coerceAtLeast(1), true).asImageBitmap() } }
-                    if (adj.filter != PhotoFilter.NONE) Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Intensité ${(adj.strength * 100).toInt()} %", color = Color.White, fontSize = fixedSp(12f), modifier = Modifier.width(110.dp))
-                        Slider(adj.strength, { adj = adj.copy(strength = it) }, modifier = Modifier.weight(1f))
+                    if (adj.filter != PhotoFilter.NONE) Box(Modifier.padding(horizontal = 16.dp)) {
+                        LabeledSlider("Intensité · ${adj.filter.label}", "${(adj.strength * 100).toInt()} %", adj.strength, 0f..1f, compact = true, onReset = { adj = adj.copy(strength = 1f) }) { adj = adj.copy(strength = it) }
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
                         items(PhotoFilter.entries.toList()) { f ->
@@ -768,7 +777,7 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
                                         colorFilter = ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(colorMatrix(Adjust(filter = f)))),
                                     )
                                 }
-                                Text(f.label, color = Color.White, fontSize = fixedSp(11f), modifier = Modifier.padding(top = 3.dp))
+                                Text(f.label, color = Color.White, fontSize = fixedSp(12f), maxLines = 1, modifier = Modifier.padding(top = 4.dp))
                             }
                         }
                     }
@@ -776,16 +785,25 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
             }
         }
 
-        LazyRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
-            items(Tool.entries.toList()) { t ->
-                Text(
-                    t.label, fontSize = fixedSp(14f), fontWeight = FontWeight.SemiBold,
-                    color = if (tool == t) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f),
-                    modifier = Modifier.clip(CircleShape)
-                        .background(if (tool == t) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
-                        .clickable { tool = t }.padding(horizontal = 14.dp, vertical = 8.dp),
-                )
+        androidx.compose.material3.HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp)) {
+            Tool.entries.forEach { t ->
+                val on = tool == t
+                val col = if (on) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.6f)
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable { tool = t }.padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier.size(width = 44.dp, height = 28.dp).clip(CircleShape)
+                            .background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(t.icon, null, tint = col, modifier = Modifier.size(20.dp)) }
+                    Text(t.label, color = col, fontSize = fixedSp(11f), fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                }
             }
+        }
+        }
         }
     }
 
@@ -1008,5 +1026,27 @@ private fun CurveEditor(ys: List<Float>, color: Color, onChange: (List<Float>) -
             drawCircle(color, if (drag == i) 9.dp.toPx() else 7.dp.toPx(), c)
             drawCircle(Color.Black, 3.dp.toPx(), c)
         }
+    }
+}
+
+
+private fun signed(v: Float): String { val n = (v * 100).toInt(); return if (n > 0) "+$n" else "$n" }
+
+/** Curseur lisible : nom à gauche, valeur à droite (toucher la valeur = remise à zéro). */
+@Composable
+private fun LabeledSlider(
+    label: String, value: String, v: Float, range: ClosedFloatingPointRange<Float>,
+    compact: Boolean = false, onReset: (() -> Unit)? = null, onChange: (Float) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = Color.White, fontSize = fixedSp(14f), fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text(
+                value, color = MaterialTheme.colorScheme.primary, fontSize = fixedSp(14f), fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(CircleShape).then(if (onReset != null) Modifier.clickable { onReset() } else Modifier)
+                    .background(Color.White.copy(alpha = 0.06f)).padding(horizontal = 10.dp, vertical = 2.dp),
+            )
+        }
+        Slider(v, onChange, valueRange = range, modifier = Modifier.fillMaxWidth().height(if (compact) 30.dp else 40.dp))
     }
 }
