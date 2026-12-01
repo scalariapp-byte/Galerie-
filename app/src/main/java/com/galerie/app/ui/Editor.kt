@@ -41,6 +41,8 @@ import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -151,11 +153,30 @@ private fun decode(ctx: Context, m: Media, maxSide: Int): Bitmap =
         }
     }
 
-private fun rotateFlip(src: Bitmap, rot: Int, flip: Boolean): Bitmap {
-    if (rot == 0 && !flip) return src
+private fun rotateFlip(src: Bitmap, rot: Int, flip: Boolean, angle: Float = 0f): Bitmap {
+    if (rot == 0 && !flip && angle == 0f) return src
     val mx = Matrix().apply { if (flip) postScale(-1f, 1f); postRotate(rot.toFloat()) }
-    return Bitmap.createBitmap(src, 0, 0, src.width, src.height, mx, true)
+    val r = Bitmap.createBitmap(src, 0, 0, src.width, src.height, mx, true)
+    if (angle == 0f) return r
+    // Redressement : on tourne puis on garde le plus grand rectangle (même format) sans coins vides.
+    val a = Math.toRadians(abs(angle).toDouble())
+    val w = r.width.toDouble(); val h = r.height.toDouble()
+    val cos = kotlin.math.cos(a); val sin = kotlin.math.sin(a)
+    val s = min(w / (w * cos + h * sin), h / (w * sin + h * cos))
+    val big = Bitmap.createBitmap(r, 0, 0, r.width, r.height, Matrix().apply { postRotate(angle) }, true)
+    val cw = (w * s).toInt().coerceIn(1, big.width); val ch = (h * s).toInt().coerceIn(1, big.height)
+    return Bitmap.createBitmap(big, (big.width - cw) / 2, (big.height - ch) / 2, cw, ch)
 }
+
+/** Trait de dessin, en coordonnées normalisées de l'image pivotée (avant recadrage). */
+data class PenStroke(val points: List<Offset>, val color: Color, val width: Float)
+
+private fun strokePath(points: List<Offset>, map: (Offset) -> Offset): androidx.compose.ui.graphics.Path =
+    androidx.compose.ui.graphics.Path().apply {
+        points.firstOrNull()?.let { val p = map(it); moveTo(p.x, p.y) }
+        if (points.size == 1) { val p = map(points[0]); lineTo(p.x + 0.1f, p.y) }
+        points.drop(1).forEach { val p = map(it); lineTo(p.x, p.y) }
+    }
 
 private fun crop(src: Bitmap, r: Rect): Bitmap {
     if (r.left <= 0f && r.top <= 0f && r.right >= 1f && r.bottom >= 1f) return src
@@ -166,8 +187,8 @@ private fun crop(src: Bitmap, r: Rect): Bitmap {
     return Bitmap.createBitmap(src, x, y, w, h)
 }
 
-private fun render(ctx: Context, m: Media, rot: Int, flip: Boolean, rect: Rect, adj: Adjust): Bitmap {
-    val base = crop(rotateFlip(decode(ctx, m, 4096), rot, flip), rect)
+private fun render(ctx: Context, m: Media, rot: Int, flip: Boolean, angle: Float, rect: Rect, adj: Adjust, strokes: List<PenStroke>): Bitmap {
+    val base = crop(rotateFlip(decode(ctx, m, 4096), rot, flip, angle), rect)
     val out = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
     val c = Canvas(out)
     c.drawBitmap(base, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(colorMatrix(adj)) })
@@ -179,6 +200,22 @@ private fun render(ctx: Context, m: Media, rot: Int, flip: Boolean, rect: Rect, 
                 intArrayOf(android.graphics.Color.TRANSPARENT, android.graphics.Color.argb((adj.vignette * 230).toInt(), 0, 0, 0)),
                 floatArrayOf(0.45f, 1f), android.graphics.Shader.TileMode.CLAMP,
             )
+        })
+    }
+    // Dessin par-dessus (non affecté par les filtres)
+    val unit = out.width / rect.width
+    strokes.forEach { st ->
+        val path = android.graphics.Path()
+        st.points.forEachIndexed { i, p ->
+            val x = (p.x - rect.left) / rect.width * out.width
+            val y = (p.y - rect.top) / rect.height * out.height
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        if (st.points.size == 1) path.lineTo((st.points[0].x - rect.left) / rect.width * out.width + 0.1f, (st.points[0].y - rect.top) / rect.height * out.height)
+        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+            color = android.graphics.Color.argb((st.color.alpha * 255).toInt(), (st.color.red * 255).toInt(), (st.color.green * 255).toInt(), (st.color.blue * 255).toInt())
+            strokeWidth = st.width * unit
         })
     }
     return out
@@ -220,7 +257,8 @@ fun overwriteOriginal(ctx: Context, m: Media, bmp: Bitmap): Boolean = runCatchin
 
 // ---------------- Écran ----------------
 
-private enum class Tool(val label: String) { CROP("Recadrer"), ADJUST("Ajuster"), FILTER("Filtres") }
+private enum class Tool(val label: String) { CROP("Recadrer"), DRAW("Dessiner"), ADJUST("Ajuster"), FILTER("Filtres") }
+private val Palette = listOf(Color.White, Color.Black, Color(0xFFFF4D4D), Color(0xFFFFC83D), Color(0xFF3DDC84), Color(0xFF4DA3FF), Color(0xFFB07CFF), Color(0xFFFF6FB5))
 private enum class Param(val label: String) { BRIGHT("Luminosité"), CONTRAST("Contraste"), SAT("Saturation"), WARM("Chaleur"), VIGNETTE("Vignette") }
 private val Ratios = listOf("Libre" to 0f, "1:1" to 1f, "4:3" to 4f / 3f, "3:4" to 3f / 4f, "16:9" to 16f / 9f)
 private val FullRect = Rect(0f, 0f, 1f, 1f)
@@ -234,6 +272,10 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
     LaunchedEffect(m.id) { preview = withContext(Dispatchers.IO) { runCatching { decode(ctx, m, 1600) }.getOrNull() } }
 
     var rot by remember { mutableIntStateOf(0) }
+    var angle by remember { mutableFloatStateOf(0f) }
+    val strokes = remember { androidx.compose.runtime.mutableStateListOf<PenStroke>() }
+    var penColor by remember { mutableStateOf(Color(0xFFFF4D4D)) }
+    var penSize by remember { mutableFloatStateOf(0.012f) }
     var flip by remember { mutableStateOf(false) }
     var rect by remember { mutableStateOf(FullRect) }
     var ratio by remember { mutableFloatStateOf(0f) }
@@ -244,11 +286,11 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
     var askSave by remember { mutableStateOf(false) }
     var askQuit by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val changed = rot != 0 || flip || rect != FullRect || adj != Adjust()
+    val changed = rot != 0 || flip || angle != 0f || rect != FullRect || adj != Adjust() || strokes.isNotEmpty()
 
     BackHandler { if (changed) askQuit = true else vm.pop() }
 
-    val rotated = remember(preview, rot, flip) { preview?.let { rotateFlip(it, rot, flip) } }
+    val rotated = remember(preview, rot, flip, angle) { preview?.let { rotateFlip(it, rot, flip, angle) } }
     val cropped = remember(rotated, rect) { rotated?.let { crop(it, rect) } }
     val filter = remember(adj) { ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(colorMatrix(adj))) }
 
@@ -265,7 +307,7 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ if (changed) askQuit = true else vm.pop() }) { Icon(Icons.Filled.Close, "Fermer", tint = Color.White) }
             Text("Modifier", color = Color.White, fontWeight = FontWeight.Bold, fontSize = fixedSp(17f), modifier = Modifier.weight(1f))
-            IconButton({ rot = 0; flip = false; rect = FullRect; ratio = 0f; adj = Adjust() }, enabled = changed) {
+            IconButton({ rot = 0; flip = false; angle = 0f; rect = FullRect; ratio = 0f; adj = Adjust(); strokes.clear() }, enabled = changed) {
                 Icon(Icons.Filled.RestartAlt, "Réinitialiser", tint = if (changed) Color.White else Color.White.copy(alpha = 0.3f))
             }
             IconButton({ askSave = true }, enabled = changed && !saving) {
@@ -280,9 +322,12 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
                 cropped != null -> {
                     val img = remember(cropped) { cropped.asImageBitmap() }
                     val vig = adj.vignette
+                    val drawing = tool == Tool.DRAW
+                    var live by remember { mutableStateOf<List<Offset>>(emptyList()) }
+                    Box(Modifier.aspectRatio(cropped.width.toFloat() / cropped.height)) {
                     Image(
                         img, null, contentScale = ContentScale.Fit, colorFilter = filter,
-                        modifier = Modifier.aspectRatio(cropped.width.toFloat() / cropped.height).drawWithContent {
+                        modifier = Modifier.fillMaxSize().drawWithContent {
                             drawContent()
                             if (vig > 0f) drawRect(
                                 androidx.compose.ui.graphics.Brush.radialGradient(
@@ -292,21 +337,68 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
                             )
                         },
                     )
+                    ComposeCanvas(
+                        Modifier.fillMaxSize().then(
+                            if (drawing) Modifier.pointerInput(rect, penColor, penSize) {
+                                fun toImg(p: Offset) = Offset(rect.left + p.x / size.width * rect.width, rect.top + p.y / size.height * rect.height)
+                                detectDragGestures(
+                                    onDragStart = { live = listOf(toImg(it)) },
+                                    onDragEnd = { if (live.isNotEmpty()) strokes.add(PenStroke(live, penColor, penSize)); live = emptyList() },
+                                    onDragCancel = { live = emptyList() },
+                                ) { ch, _ -> ch.consume(); live = live + toImg(ch.position) }
+                            } else Modifier,
+                        ),
+                    ) {
+                        fun toView(p: Offset) = Offset((p.x - rect.left) / rect.width * size.width, (p.y - rect.top) / rect.height * size.height)
+                        val unit = size.width / rect.width
+                        (strokes + listOfNotNull(live.takeIf { it.isNotEmpty() }?.let { PenStroke(it, penColor, penSize) })).forEach { st ->
+                            drawPath(strokePath(st.points, ::toView), st.color, style = Stroke(st.width * unit, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+                        }
+                    }
+                    }
                 }
             }
         }
 
         // Outils de l'onglet courant
-        Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(132.dp), contentAlignment = Alignment.Center) {
             when (tool) {
                 Tool.CROP -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                        IconButton({ rot = (rot + 270) % 360; rect = FullRect; ratio = 0f }) { Icon(Icons.AutoMirrored.Filled.RotateLeft, "Pivoter à gauche", tint = Color.White) }
-                        IconButton({ rot = (rot + 90) % 360; rect = FullRect; ratio = 0f }) { Icon(Icons.AutoMirrored.Filled.RotateRight, "Pivoter à droite", tint = Color.White) }
-                        IconButton({ flip = !flip; rect = FullRect; ratio = 0f }) { Icon(Icons.Filled.Flip, "Miroir", tint = Color.White) }
+                        IconButton({ rot = (rot + 270) % 360; rect = FullRect; ratio = 0f; strokes.clear() }) { Icon(Icons.AutoMirrored.Filled.RotateLeft, "Pivoter à gauche", tint = Color.White) }
+                        IconButton({ rot = (rot + 90) % 360; rect = FullRect; ratio = 0f; strokes.clear() }) { Icon(Icons.AutoMirrored.Filled.RotateRight, "Pivoter à droite", tint = Color.White) }
+                        IconButton({ flip = !flip; rect = FullRect; ratio = 0f; strokes.clear() }) { Icon(Icons.Filled.Flip, "Miroir", tint = Color.White) }
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
                         items(Ratios) { (label, r) -> FilterChip(ratio == r, { setRatio(r) }, { Text(label, fontSize = fixedSp(12f)) }) }
+                    }
+                    Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Redresser ${angle.toInt()}°", color = Color.White, fontSize = fixedSp(12f), modifier = Modifier.width(110.dp))
+                        Slider(angle, { angle = (it * 2).toInt() / 2f; strokes.clear() }, valueRange = -45f..45f, modifier = Modifier.weight(1f))
+                    }
+                }
+                Tool.DRAW -> Column(Modifier.padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Palette.forEach { c ->
+                            Box(
+                                Modifier.size(if (penColor == c) 30.dp else 24.dp).clip(CircleShape).background(c)
+                                    .border(2.dp, if (penColor == c) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.4f), CircleShape)
+                                    .clickable { penColor = c },
+                            )
+                        }
+                        IconButton({ strokes.removeLastOrNull() }, enabled = strokes.isNotEmpty()) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, "Annuler le trait", tint = if (strokes.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.3f))
+                        }
+                        IconButton({ strokes.clear() }, enabled = strokes.isNotEmpty()) {
+                            Icon(Icons.Filled.Delete, "Tout effacer", tint = if (strokes.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.3f))
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Épaisseur", color = Color.White, fontSize = fixedSp(12f), modifier = Modifier.width(80.dp))
+                        Slider(penSize, { penSize = it }, valueRange = 0.003f..0.05f, modifier = Modifier.weight(1f))
+                        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size((4 + penSize * 480).dp.coerceAtMost(26.dp)).clip(CircleShape).background(penColor))
+                        }
                     }
                 }
                 Tool.ADJUST -> Column(Modifier.padding(horizontal = 20.dp)) {
@@ -361,7 +453,7 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
         askSave = false
         saving = true
         scope.launch {
-            val bmp = withContext(Dispatchers.Default) { runCatching { render(ctx, m, rot, flip, rect, adj) }.getOrNull() }
+            val bmp = withContext(Dispatchers.Default) { runCatching { render(ctx, m, rot, flip, angle, rect, adj, strokes.toList()) }.getOrNull() }
             if (bmp == null) { saving = false; vm.toast("Échec de l'enregistrement"); return@launch }
             if (replace) {
                 vm.overwrite(m, bmp)
