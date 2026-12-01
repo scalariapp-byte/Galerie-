@@ -41,6 +41,12 @@ import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Colorize
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.RestartAlt
@@ -90,9 +96,65 @@ import kotlin.math.min
 
 // ---------------- Modèle d'édition ----------------
 
-enum class PhotoFilter(val label: String) {
-    NONE("Original"), VIVID("Vif"), CINEMA("Cinéma"), NEON("Néon"), DRAMA("Drama"), GOLD("Golden"),
-    BW("N&B"), NOIR("Noir"), SEPIA("Sépia"), WARM("Chaud"), COOL("Froid"), VINTAGE("Vintage"), FADE("Doux"), INVERT("Négatif"),
+/** Description d'un filtre : appliquée sous forme de matrice de couleurs. */
+data class FilterSpec(
+    val sat: Float = 1f, val con: Float = 1f, val bri: Float = 0f,
+    val r: Float = 1f, val g: Float = 1f, val b: Float = 1f,
+    val ro: Float = 0f, val go: Float = 0f, val bo: Float = 0f,
+    val hue: Float = 0f, val invert: Boolean = false, val sepia: Boolean = false,
+)
+
+enum class PhotoFilter(val label: String, val spec: FilterSpec) {
+    NONE("Original", FilterSpec()),
+    VIVID("Vif", FilterSpec(sat = 1.45f, con = 1.12f)),
+    GLOW("Éclat", FilterSpec(sat = 1.3f, con = 1.05f, bri = 10f)),
+    POP("Pop", FilterSpec(sat = 1.7f, con = 1.22f)),
+    CINEMA("Cinéma", FilterSpec(sat = 0.9f, con = 1.15f, r = 1.08f, b = 0.92f, ro = -6f, bo = 14f)),
+    TEALO("Teal & Orange", FilterSpec(sat = 1.1f, con = 1.1f, r = 1.12f, g = 1.0f, b = 0.88f, go = 4f, bo = 20f)),
+    NEON("Néon", FilterSpec(sat = 1.8f, con = 1.25f, r = 1.05f, g = 0.9f, b = 1.2f)),
+    DRAMA("Drama", FilterSpec(sat = 0.7f, con = 1.45f, bri = -10f)),
+    GOLD("Golden", FilterSpec(sat = 1.15f, r = 1.15f, g = 1.04f, b = 0.78f, bri = 8f)),
+    SUNSET("Coucher", FilterSpec(sat = 1.1f, r = 1.2f, g = 0.95f, b = 0.8f, bri = 6f)),
+    DAWN("Aube", FilterSpec(r = 1.05f, g = 0.98f, b = 1.08f, ro = 12f, bri = 6f)),
+    OCEAN("Océan", FilterSpec(r = 0.85f, g = 1.0f, b = 1.2f)),
+    FOREST("Forêt", FilterSpec(sat = 1.1f, r = 0.9f, g = 1.15f, b = 0.9f)),
+    MINT("Menthe", FilterSpec(g = 1.1f, b = 1.05f, ro = -8f, bri = 6f)),
+    LAVENDER("Lavande", FilterSpec(r = 1.05f, g = 0.92f, b = 1.15f, bri = 6f)),
+    ROSE("Rose", FilterSpec(r = 1.12f, g = 0.95f, b = 1.05f, ro = 12f)),
+    PEACH("Pêche", FilterSpec(r = 1.1f, g = 1.0f, b = 0.9f, ro = 10f, go = 4f, bri = 6f)),
+    CHERRY("Cerise", FilterSpec(sat = 1.2f, r = 1.18f, g = 0.9f, b = 0.95f)),
+    ICE("Glace", FilterSpec(sat = 0.85f, r = 0.9f, g = 1.0f, b = 1.15f, bri = 14f)),
+    ARCTIC("Arctique", FilterSpec(sat = 0.7f, b = 1.15f, bri = 10f)),
+    DESERT("Désert", FilterSpec(sat = 0.85f, r = 1.1f, g = 1.02f, b = 0.8f)),
+    AUTUMN("Automne", FilterSpec(sat = 1.1f, r = 1.15f, g = 0.95f, b = 0.75f)),
+    SPRING("Printemps", FilterSpec(sat = 1.15f, g = 1.08f, bri = 6f)),
+    SUMMER("Été", FilterSpec(sat = 1.25f, r = 1.06f, bri = 8f)),
+    WINTER("Hiver", FilterSpec(sat = 0.6f, b = 1.1f, bri = 10f)),
+    WARM("Chaud", FilterSpec(r = 1.10f, g = 1.02f, b = 0.88f)),
+    COOL("Froid", FilterSpec(r = 0.90f, b = 1.12f)),
+    VINTAGE("Vintage", FilterSpec(sat = 0.6f, con = 0.9f, r = 1.08f, b = 0.85f, bri = 18f)),
+    RETRO("Rétro 70", FilterSpec(sat = 0.75f, con = 0.9f, r = 1.1f, g = 1.05f, b = 0.85f, bri = 15f)),
+    POLAROID("Polaroid", FilterSpec(sat = 0.85f, con = 0.92f, ro = 8f, bo = -6f, bri = 12f)),
+    KODAK("Kodak", FilterSpec(sat = 1.1f, con = 1.05f, r = 1.08f, g = 1.04f, b = 0.92f)),
+    FUJI("Fuji", FilterSpec(sat = 1.1f, g = 1.06f, b = 1.04f)),
+    LOMO("Lomo", FilterSpec(sat = 1.35f, con = 1.3f)),
+    FADE("Doux", FilterSpec(sat = 0.8f, con = 0.82f, bri = 22f)),
+    MATTE("Mat", FilterSpec(sat = 0.9f, con = 0.85f, bri = 18f)),
+    MIST("Brume", FilterSpec(sat = 0.8f, con = 0.75f, bri = 30f)),
+    PASTEL("Pastel", FilterSpec(sat = 0.65f, con = 0.85f, bri = 25f)),
+    DARK("Sombre", FilterSpec(con = 1.15f, bri = -25f)),
+    NIGHT("Nuit", FilterSpec(sat = 0.8f, r = 0.8f, g = 0.9f, b = 1.15f, bri = -20f)),
+    BW("N&B", FilterSpec(sat = 0f, con = 1.1f)),
+    NOIR("Noir", FilterSpec(sat = 0f, con = 1.55f, bri = -14f)),
+    SOFTGRAY("Gris doux", FilterSpec(sat = 0f, con = 0.85f, bri = 10f)),
+    SEPIA("Sépia", FilterSpec(sepia = true)),
+    SELENIUM("Sélénium", FilterSpec(sat = 0f, r = 0.95f, b = 1.1f)),
+    CYANO("Cyanotype", FilterSpec(sat = 0f, r = 0.6f, g = 0.85f, b = 1.25f)),
+    DUOROSE("Duo rose", FilterSpec(sat = 0f, r = 1.2f, g = 0.8f, b = 1.1f, ro = 10f)),
+    PSYCHE("Psyché", FilterSpec(sat = 1.4f, hue = 120f)),
+    INFRA("Infrarouge", FilterSpec(sat = 1.3f, hue = -70f, con = 1.1f)),
+    ALIEN("Alien", FilterSpec(sat = 1.3f, hue = 200f)),
+    INVERT("Négatif", FilterSpec(invert = true)),
 }
 
 data class Adjust(
@@ -101,47 +163,82 @@ data class Adjust(
     val saturation: Float = 0f, // -1..1
     val warmth: Float = 0f,     // -1..1
     val vignette: Float = 0f,   // 0..1
+    val exposure: Float = 0f,   // -1..1 (≈ ±1 IL)
+    val tint: Float = 0f,       // -1..1 vert ↔ magenta
+    val hue: Float = 0f,        // -1..1 (±180°)
+    val fade: Float = 0f,       // 0..1
+    val blur: Float = 0f,       // 0..1
+    val grain: Float = 0f,      // 0..1
     val filter: PhotoFilter = PhotoFilter.NONE,
+    val strength: Float = 1f,   // intensité du filtre 0..1
 )
 
-private fun concat(a: android.graphics.ColorMatrix, b: android.graphics.ColorMatrix) = a.apply { postConcat(b) }
+private typealias CM = android.graphics.ColorMatrix
+
+private fun cm(vararg v: Float) = CM(v)
+private fun contrastM(c: Float) = cm(c, 0f, 0f, 0f, 128f * (1 - c), 0f, c, 0f, 0f, 128f * (1 - c), 0f, 0f, c, 0f, 128f * (1 - c), 0f, 0f, 0f, 1f, 0f)
+private fun offsetM(r: Float, g: Float, b: Float) = cm(1f, 0f, 0f, 0f, r, 0f, 1f, 0f, 0f, g, 0f, 0f, 1f, 0f, b, 0f, 0f, 0f, 1f, 0f)
+private fun scaleM(r: Float, g: Float, b: Float) = CM().apply { setScale(r, g, b, 1f) }
+private fun satM(s: Float) = CM().apply { setSaturation(s) }
+private fun hueM(deg: Float): CM {
+    val a = Math.toRadians(deg.toDouble()); val c = kotlin.math.cos(a).toFloat(); val s = kotlin.math.sin(a).toFloat()
+    val lr = 0.213f; val lg = 0.715f; val lb = 0.072f
+    return cm(
+        lr + c * (1 - lr) + s * (-lr), lg + c * (-lg) + s * (-lg), lb + c * (-lb) + s * (1 - lb), 0f, 0f,
+        lr + c * (-lr) + s * 0.143f, lg + c * (1 - lg) + s * 0.140f, lb + c * (-lb) + s * (-0.283f), 0f, 0f,
+        lr + c * (-lr) + s * (-(1 - lr)), lg + c * (-lg) + s * lg, lb + c * (1 - lb) + s * lb, 0f, 0f,
+        0f, 0f, 0f, 1f, 0f,
+    )
+}
+private val SepiaM = cm(0.393f, 0.769f, 0.189f, 0f, 0f, 0.349f, 0.686f, 0.168f, 0f, 0f, 0.272f, 0.534f, 0.131f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)
+private val InvertM = cm(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f)
+
+private fun specMatrix(f: FilterSpec): CM {
+    val m = CM()
+    if (f.invert) m.postConcat(InvertM)
+    if (f.sat != 1f) m.postConcat(satM(f.sat))
+    if (f.sepia) m.postConcat(SepiaM)
+    if (f.r != 1f || f.g != 1f || f.b != 1f) m.postConcat(scaleM(f.r, f.g, f.b))
+    if (f.con != 1f) m.postConcat(contrastM(f.con))
+    if (f.bri != 0f || f.ro != 0f || f.go != 0f || f.bo != 0f) m.postConcat(offsetM(f.bri + f.ro, f.bri + f.go, f.bri + f.bo))
+    if (f.hue != 0f) m.postConcat(hueM(f.hue))
+    return m
+}
 
 /** Matrice de couleurs 4×5 (même format pour Android et Compose). */
 fun colorMatrix(a: Adjust): FloatArray {
-    val m = android.graphics.ColorMatrix()
-    when (a.filter) {
-        PhotoFilter.NONE -> {}
-        PhotoFilter.VIVID -> { m.setSaturation(1.45f); concat(m, contrastM(1.12f)) }
-        PhotoFilter.BW -> { m.setSaturation(0f); concat(m, contrastM(1.1f)) }
-        PhotoFilter.SEPIA -> { m.setSaturation(0f); concat(m, android.graphics.ColorMatrix().apply { setScale(1.07f, 0.94f, 0.76f, 1f) }) }
-        PhotoFilter.WARM -> m.setScale(1.10f, 1.02f, 0.88f, 1f)
-        PhotoFilter.COOL -> m.setScale(0.90f, 1.0f, 1.12f, 1f)
-        PhotoFilter.VINTAGE -> { m.setSaturation(0.6f); concat(m, android.graphics.ColorMatrix().apply { setScale(1.08f, 1.0f, 0.85f, 1f) }); concat(m, contrastM(0.9f)) ; concat(m, translateM(18f)) }
-        PhotoFilter.CINEMA -> { // ombres sarcelle, hautes lumières orangées
-            m.set(floatArrayOf(1.12f, 0.05f, -0.08f, 0f, -6f, -0.04f, 1.02f, 0.06f, 0f, 2f, -0.06f, 0.10f, 0.95f, 0f, 14f, 0f, 0f, 0f, 1f, 0f))
-            concat(m, contrastM(1.15f))
-        }
-        PhotoFilter.NEON -> { m.setSaturation(1.8f); concat(m, contrastM(1.25f)); concat(m, android.graphics.ColorMatrix().apply { setScale(1.05f, 0.9f, 1.2f, 1f) }) }
-        PhotoFilter.DRAMA -> { m.setSaturation(0.7f); concat(m, contrastM(1.45f)); concat(m, translateM(-10f)) }
-        PhotoFilter.GOLD -> { m.setSaturation(1.15f); concat(m, android.graphics.ColorMatrix().apply { setScale(1.15f, 1.04f, 0.78f, 1f) }); concat(m, translateM(8f)) }
-        PhotoFilter.NOIR -> { m.setSaturation(0f); concat(m, contrastM(1.55f)); concat(m, translateM(-14f)) }
-        PhotoFilter.INVERT -> m.set(floatArrayOf(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))
-        PhotoFilter.FADE -> { m.setSaturation(0.8f); concat(m, contrastM(0.82f)); concat(m, translateM(22f)) }
-    }
-    concat(m, android.graphics.ColorMatrix().apply { setSaturation(1f + a.saturation) })
-    concat(m, contrastM(1f + a.contrast * 0.6f))
-    concat(m, translateM(a.brightness * 80f))
-    concat(m, android.graphics.ColorMatrix().apply { setScale(1f + 0.15f * a.warmth, 1f, 1f - 0.15f * a.warmth, 1f) })
+    // Filtre dosé par l'intensité : I + k·(F − I)
+    val fArr = specMatrix(a.filter.spec).array
+    val id = CM().array
+    val m = CM(FloatArray(20) { id[it] + a.strength * (fArr[it] - id[it]) })
+    m.postConcat(satM(1f + a.saturation))
+    m.postConcat(contrastM(1f + a.contrast * 0.6f))
+    val ev = Math.pow(2.0, a.exposure.toDouble()).toFloat()
+    m.postConcat(scaleM(ev, ev, ev))
+    m.postConcat(offsetM(a.brightness * 80f, a.brightness * 80f, a.brightness * 80f))
+    m.postConcat(scaleM(1f + 0.15f * a.warmth, 1f - 0.12f * a.tint, 1f - 0.15f * a.warmth))
+    if (a.hue != 0f) m.postConcat(hueM(a.hue * 180f))
+    if (a.fade > 0f) { m.postConcat(contrastM(1f - 0.35f * a.fade)); m.postConcat(offsetM(30f * a.fade, 30f * a.fade, 30f * a.fade)) }
     return m.array
 }
 
-private fun contrastM(c: Float) = android.graphics.ColorMatrix(
-    floatArrayOf(c, 0f, 0f, 0f, 128f * (1 - c), 0f, c, 0f, 0f, 128f * (1 - c), 0f, 0f, c, 0f, 128f * (1 - c), 0f, 0f, 0f, 1f, 0f),
-)
+/** Bruit pour l'effet grain (généré une fois). */
+private val Noise: Bitmap by lazy {
+    val rnd = java.util.Random(7)
+    val px = IntArray(256 * 256) { val v = rnd.nextInt(256); android.graphics.Color.argb(255, v, v, v) }
+    Bitmap.createBitmap(px, 256, 256, Bitmap.Config.ARGB_8888)
+}
 
-private fun translateM(t: Float) = android.graphics.ColorMatrix(
-    floatArrayOf(1f, 0f, 0f, 0f, t, 0f, 1f, 0f, 0f, t, 0f, 0f, 1f, 0f, t, 0f, 0f, 0f, 1f, 0f),
-)
+/** Texte posé sur l'image (coordonnées normalisées de l'image pivotée). */
+data class TextItem(val text: String, val pos: Offset, val color: Color, val size: Float)
+
+private fun Color.toArgb() = android.graphics.Color.argb((alpha * 255).toInt(), (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt())
+
+private fun textPaint(color: Color, sizePx: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    this.color = color.toArgb(); textSize = sizePx; textAlign = Paint.Align.CENTER
+    typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+    setShadowLayer(sizePx * 0.08f, 0f, sizePx * 0.04f, android.graphics.Color.argb(150, 0, 0, 0))
+}
 
 private fun decode(ctx: Context, m: Media, maxSide: Int): Bitmap =
     ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, m.uri)) { d, info, _ ->
@@ -169,7 +266,7 @@ private fun rotateFlip(src: Bitmap, rot: Int, flip: Boolean, angle: Float = 0f):
 }
 
 /** Trait de dessin, en coordonnées normalisées de l'image pivotée (avant recadrage). */
-data class PenStroke(val points: List<Offset>, val color: Color, val width: Float)
+data class PenStroke(val points: List<Offset>, val color: Color, val width: Float, val eraser: Boolean = false)
 
 private fun strokePath(points: List<Offset>, map: (Offset) -> Offset): androidx.compose.ui.graphics.Path =
     androidx.compose.ui.graphics.Path().apply {
@@ -187,8 +284,14 @@ private fun crop(src: Bitmap, r: Rect): Bitmap {
     return Bitmap.createBitmap(src, x, y, w, h)
 }
 
-private fun render(ctx: Context, m: Media, rot: Int, flip: Boolean, angle: Float, rect: Rect, adj: Adjust, strokes: List<PenStroke>): Bitmap {
-    val base = crop(rotateFlip(decode(ctx, m, 4096), rot, flip, angle), rect)
+private fun render(ctx: Context, m: Media, rot: Int, flip: Boolean, angle: Float, rect: Rect, adj: Adjust, strokes: List<PenStroke>, texts: List<TextItem>): Bitmap {
+    var base = crop(rotateFlip(decode(ctx, m, 4096), rot, flip, angle), rect)
+    if (adj.blur > 0f) {
+        // Flou : réduction puis agrandissement filtré
+        val f = 1f + adj.blur * 24f
+        val small = Bitmap.createScaledBitmap(base, (base.width / f).toInt().coerceAtLeast(1), (base.height / f).toInt().coerceAtLeast(1), true)
+        base = Bitmap.createScaledBitmap(small, base.width, base.height, true)
+    }
     val out = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
     val c = Canvas(out)
     c.drawBitmap(base, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(colorMatrix(adj)) })
@@ -202,8 +305,15 @@ private fun render(ctx: Context, m: Media, rot: Int, flip: Boolean, angle: Float
             )
         })
     }
-    // Dessin par-dessus (non affecté par les filtres)
+    if (adj.grain > 0f) c.drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), Paint().apply {
+        shader = android.graphics.BitmapShader(Noise, android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT)
+        alpha = (adj.grain * 70).toInt()
+        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.OVERLAY)
+    })
+    // Dessin sur un calque à part (la gomme n'efface que le dessin), puis textes
     val unit = out.width / rect.width
+    val layer = Bitmap.createBitmap(out.width, out.height, Bitmap.Config.ARGB_8888)
+    val lc = Canvas(layer)
     strokes.forEach { st ->
         val path = android.graphics.Path()
         st.points.forEachIndexed { i, p ->
@@ -212,12 +322,20 @@ private fun render(ctx: Context, m: Media, rot: Int, flip: Boolean, angle: Float
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         if (st.points.size == 1) path.lineTo((st.points[0].x - rect.left) / rect.width * out.width + 0.1f, (st.points[0].y - rect.top) / rect.height * out.height)
-        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        lc.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
-            color = android.graphics.Color.argb((st.color.alpha * 255).toInt(), (st.color.red * 255).toInt(), (st.color.green * 255).toInt(), (st.color.blue * 255).toInt())
+            color = st.color.toArgb()
             strokeWidth = st.width * unit
+            if (st.eraser) xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
         })
     }
+    texts.forEach { t ->
+        val x = (t.pos.x - rect.left) / rect.width * out.width
+        val y = (t.pos.y - rect.top) / rect.height * out.height
+        val pnt = textPaint(t.color, t.size * unit)
+        lc.drawText(t.text, x, y - (pnt.descent() + pnt.ascent()) / 2, pnt)
+    }
+    c.drawBitmap(layer, 0f, 0f, null)
     return out
 }
 
@@ -259,7 +377,23 @@ fun overwriteOriginal(ctx: Context, m: Media, bmp: Bitmap): Boolean = runCatchin
 
 private enum class Tool(val label: String) { CROP("Recadrer"), DRAW("Dessiner"), ADJUST("Ajuster"), FILTER("Filtres") }
 private val Palette = listOf(Color.White, Color.Black, Color(0xFFFF4D4D), Color(0xFFFFC83D), Color(0xFF3DDC84), Color(0xFF4DA3FF), Color(0xFFB07CFF), Color(0xFFFF6FB5))
-private enum class Param(val label: String) { BRIGHT("Luminosité"), CONTRAST("Contraste"), SAT("Saturation"), WARM("Chaleur"), VIGNETTE("Vignette") }
+private enum class Param(val label: String, val bipolar: Boolean = true) {
+    EXPOSURE("Exposition"), BRIGHT("Luminosité"), CONTRAST("Contraste"), SAT("Saturation"),
+    WARM("Chaleur"), TINT("Teinte"), HUE("Couleurs"), FADE("Délavé", false),
+    BLUR("Flou", false), GRAIN("Grain", false), VIGNETTE("Vignette", false),
+}
+private enum class Brush(val label: String) { PEN("Stylo"), MARKER("Surligneur"), ERASER("Gomme"), TEXT("Texte") }
+
+private fun Adjust.get(p: Param): Float = when (p) {
+    Param.EXPOSURE -> exposure; Param.BRIGHT -> brightness; Param.CONTRAST -> contrast; Param.SAT -> saturation
+    Param.WARM -> warmth; Param.TINT -> tint; Param.HUE -> hue; Param.FADE -> fade
+    Param.BLUR -> blur; Param.GRAIN -> grain; Param.VIGNETTE -> vignette
+}
+private fun Adjust.set(p: Param, v: Float): Adjust = when (p) {
+    Param.EXPOSURE -> copy(exposure = v); Param.BRIGHT -> copy(brightness = v); Param.CONTRAST -> copy(contrast = v); Param.SAT -> copy(saturation = v)
+    Param.WARM -> copy(warmth = v); Param.TINT -> copy(tint = v); Param.HUE -> copy(hue = v); Param.FADE -> copy(fade = v)
+    Param.BLUR -> copy(blur = v); Param.GRAIN -> copy(grain = v); Param.VIGNETTE -> copy(vignette = v)
+}
 private val Ratios = listOf("Libre" to 0f, "1:1" to 1f, "4:3" to 4f / 3f, "3:4" to 3f / 4f, "16:9" to 16f / 9f)
 private val FullRect = Rect(0f, 0f, 1f, 1f)
 
@@ -276,6 +410,12 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
     val strokes = remember { androidx.compose.runtime.mutableStateListOf<PenStroke>() }
     var penColor by remember { mutableStateOf(Color(0xFFFF4D4D)) }
     var penSize by remember { mutableFloatStateOf(0.012f) }
+    val texts = remember { androidx.compose.runtime.mutableStateListOf<TextItem>() }
+    var brush by remember { mutableStateOf(Brush.PEN) }
+    var picking by remember { mutableStateOf(false) }
+    var showPicker by remember { mutableStateOf(false) }
+    var textAt by remember { mutableStateOf<Offset?>(null) }
+    val recent = remember { androidx.compose.runtime.mutableStateListOf<Color>() }
     var flip by remember { mutableStateOf(false) }
     var rect by remember { mutableStateOf(FullRect) }
     var ratio by remember { mutableFloatStateOf(0f) }
@@ -286,7 +426,7 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
     var askSave by remember { mutableStateOf(false) }
     var askQuit by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val changed = rot != 0 || flip || angle != 0f || rect != FullRect || adj != Adjust() || strokes.isNotEmpty()
+    val changed = rot != 0 || flip || angle != 0f || rect != FullRect || adj != Adjust() || strokes.isNotEmpty() || texts.isNotEmpty()
 
     BackHandler { if (changed) askQuit = true else vm.pop() }
 
@@ -307,7 +447,7 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ if (changed) askQuit = true else vm.pop() }) { Icon(Icons.Filled.Close, "Fermer", tint = Color.White) }
             Text("Modifier", color = Color.White, fontWeight = FontWeight.Bold, fontSize = fixedSp(17f), modifier = Modifier.weight(1f))
-            IconButton({ rot = 0; flip = false; angle = 0f; rect = FullRect; ratio = 0f; adj = Adjust(); strokes.clear() }, enabled = changed) {
+            IconButton({ rot = 0; flip = false; angle = 0f; rect = FullRect; ratio = 0f; adj = Adjust(); strokes.clear(); texts.clear() }, enabled = changed) {
                 Icon(Icons.Filled.RestartAlt, "Réinitialiser", tint = if (changed) Color.White else Color.White.copy(alpha = 0.3f))
             }
             IconButton({ askSave = true }, enabled = changed && !saving) {
@@ -324,11 +464,20 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
                     val vig = adj.vignette
                     val drawing = tool == Tool.DRAW
                     var live by remember { mutableStateOf<List<Offset>>(emptyList()) }
+                    var dragText by remember { mutableIntStateOf(-1) }
+                    val grain = adj.grain
+                    val noise = remember { Noise.asImageBitmap() }
                     Box(Modifier.aspectRatio(cropped.width.toFloat() / cropped.height)) {
                     Image(
                         img, null, contentScale = ContentScale.Fit, colorFilter = filter,
-                        modifier = Modifier.fillMaxSize().drawWithContent {
+                        modifier = Modifier.fillMaxSize()
+                            .then(if (adj.blur > 0f && android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur((adj.blur * 24).dp) else Modifier)
+                            .drawWithContent {
                             drawContent()
+                            if (grain > 0f) drawRect(
+                                androidx.compose.ui.graphics.ShaderBrush(androidx.compose.ui.graphics.ImageShader(noise, androidx.compose.ui.graphics.TileMode.Repeated, androidx.compose.ui.graphics.TileMode.Repeated)),
+                                alpha = grain * 0.28f, blendMode = androidx.compose.ui.graphics.BlendMode.Overlay,
+                            )
                             if (vig > 0f) drawRect(
                                 androidx.compose.ui.graphics.Brush.radialGradient(
                                     0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = vig * 0.9f),
@@ -337,24 +486,75 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
                             )
                         },
                     )
+                    val strokeColor = when (brush) { Brush.MARKER -> penColor.copy(alpha = 0.4f); else -> penColor }
+                    val strokeWidth = when (brush) { Brush.MARKER -> penSize * 2.5f; Brush.ERASER -> penSize * 2f; else -> penSize }
                     ComposeCanvas(
-                        Modifier.fillMaxSize().then(
-                            if (drawing) Modifier.pointerInput(rect, penColor, penSize) {
-                                fun toImg(p: Offset) = Offset(rect.left + p.x / size.width * rect.width, rect.top + p.y / size.height * rect.height)
-                                detectDragGestures(
-                                    onDragStart = { live = listOf(toImg(it)) },
-                                    onDragEnd = { if (live.isNotEmpty()) strokes.add(PenStroke(live, penColor, penSize)); live = emptyList() },
-                                    onDragCancel = { live = emptyList() },
-                                ) { ch, _ -> ch.consume(); live = live + toImg(ch.position) }
-                            } else Modifier,
-                        ),
+                        Modifier.fillMaxSize()
+                            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                            .then(
+                                when {
+                                    picking -> Modifier.pointerInput(cropped) {
+                                        detectTapGestures { p ->
+                                            val x = (p.x / size.width * cropped.width).toInt().coerceIn(0, cropped.width - 1)
+                                            val y = (p.y / size.height * cropped.height).toInt().coerceIn(0, cropped.height - 1)
+                                            penColor = Color(cropped.getPixel(x, y))
+                                            if (penColor !in recent) recent.add(0, penColor)
+                                            picking = false
+                                        }
+                                    }
+                                    drawing && brush == Brush.TEXT -> Modifier
+                                        .pointerInput(rect) {
+                                            fun toImg(p: Offset) = Offset(rect.left + p.x / size.width * rect.width, rect.top + p.y / size.height * rect.height)
+                                            detectTapGestures { textAt = toImg(it) }
+                                        }
+                                        .pointerInput(rect, texts.size) {
+                                            fun toImg(p: Offset) = Offset(rect.left + p.x / size.width * rect.width, rect.top + p.y / size.height * rect.height)
+                                            detectDragGestures(
+                                                onDragStart = { p ->
+                                                    val q = toImg(p)
+                                                    dragText = texts.indices.minByOrNull { (texts[it].pos - q).getDistance() }
+                                                        ?.takeIf { (texts[it].pos - q).getDistance() < 0.15f } ?: -1
+                                                },
+                                                onDragEnd = { dragText = -1 },
+                                            ) { ch, d ->
+                                                ch.consume()
+                                                val i = dragText
+                                                if (i in texts.indices) texts[i] = texts[i].copy(pos = texts[i].pos + Offset(d.x / size.width * rect.width, d.y / size.height * rect.height))
+                                            }
+                                        }
+                                    drawing -> Modifier.pointerInput(rect, strokeColor, strokeWidth, brush) {
+                                        fun toImg(p: Offset) = Offset(rect.left + p.x / size.width * rect.width, rect.top + p.y / size.height * rect.height)
+                                        detectDragGestures(
+                                            onDragStart = { live = listOf(toImg(it)) },
+                                            onDragEnd = { if (live.isNotEmpty()) strokes.add(PenStroke(live, strokeColor, strokeWidth, brush == Brush.ERASER)); live = emptyList() },
+                                            onDragCancel = { live = emptyList() },
+                                        ) { ch, _ -> ch.consume(); live = live + toImg(ch.position) }
+                                    }
+                                    else -> Modifier
+                                },
+                            ),
                     ) {
                         fun toView(p: Offset) = Offset((p.x - rect.left) / rect.width * size.width, (p.y - rect.top) / rect.height * size.height)
                         val unit = size.width / rect.width
-                        (strokes + listOfNotNull(live.takeIf { it.isNotEmpty() }?.let { PenStroke(it, penColor, penSize) })).forEach { st ->
-                            drawPath(strokePath(st.points, ::toView), st.color, style = Stroke(st.width * unit, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+                        (strokes + listOfNotNull(live.takeIf { it.isNotEmpty() }?.let { PenStroke(it, strokeColor, strokeWidth, brush == Brush.ERASER) })).forEach { st ->
+                            drawPath(
+                                strokePath(st.points, ::toView), if (st.eraser) Color.Black else st.color,
+                                style = Stroke(st.width * unit, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round),
+                                blendMode = if (st.eraser) androidx.compose.ui.graphics.BlendMode.Clear else androidx.compose.ui.graphics.BlendMode.SrcOver,
+                            )
+                        }
+                        drawIntoCanvas { cv ->
+                            texts.forEach { t ->
+                                val v = toView(t.pos)
+                                val pnt = textPaint(t.color, t.size * unit)
+                                cv.nativeCanvas.drawText(t.text, v.x, v.y - (pnt.descent() + pnt.ascent()) / 2, pnt)
+                            }
                         }
                     }
+                    if (picking) Text(
+                        "Touche l'image pour prendre la couleur", color = Color.White, fontSize = fixedSp(12f),
+                        modifier = Modifier.align(Alignment.TopCenter).padding(8.dp).background(Color(0xCC000000), CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
                     }
                 }
             }
@@ -377,48 +577,61 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
                         Slider(angle, { angle = (it * 2).toInt() / 2f; strokes.clear() }, valueRange = -45f..45f, modifier = Modifier.weight(1f))
                     }
                 }
-                Tool.DRAW -> Column(Modifier.padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Palette.forEach { c ->
-                            Box(
-                                Modifier.size(if (penColor == c) 30.dp else 24.dp).clip(CircleShape).background(c)
-                                    .border(2.dp, if (penColor == c) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.4f), CircleShape)
-                                    .clickable { penColor = c },
-                            )
+                Tool.DRAW -> Column(Modifier.padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(Brush.entries.toList()) { b -> FilterChip(brush == b, { brush = b }, { Text(b.label, fontSize = fixedSp(12f)) }) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // Couleur actuelle : ouvre le nuancier complet
+                        Box(
+                            Modifier.size(34.dp).clip(CircleShape)
+                                .background(androidx.compose.ui.graphics.Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))
+                                .clickable { showPicker = true }.padding(5.dp).clip(CircleShape).background(penColor),
+                        )
+                        IconButton({ picking = !picking }) { Icon(Icons.Filled.Colorize, "Pipette", tint = if (picking) MaterialTheme.colorScheme.primary else Color.White) }
+                        LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items((recent + Palette).distinct().take(16)) { c ->
+                                Box(
+                                    Modifier.size(if (penColor == c) 28.dp else 22.dp).clip(CircleShape).background(c)
+                                        .border(2.dp, if (penColor == c) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.4f), CircleShape)
+                                        .clickable { penColor = c },
+                                )
+                            }
                         }
-                        IconButton({ strokes.removeLastOrNull() }, enabled = strokes.isNotEmpty()) {
-                            Icon(Icons.AutoMirrored.Filled.Undo, "Annuler le trait", tint = if (strokes.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.3f))
+                        IconButton({ if (texts.isNotEmpty() && brush == Brush.TEXT) texts.removeAt(texts.lastIndex) else strokes.removeLastOrNull() }) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, "Annuler", tint = Color.White)
                         }
-                        IconButton({ strokes.clear() }, enabled = strokes.isNotEmpty()) {
-                            Icon(Icons.Filled.Delete, "Tout effacer", tint = if (strokes.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.3f))
-                        }
+                        IconButton({ strokes.clear(); texts.clear() }) { Icon(Icons.Filled.Delete, "Tout effacer", tint = Color.White) }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Épaisseur", color = Color.White, fontSize = fixedSp(12f), modifier = Modifier.width(80.dp))
+                        Text(if (brush == Brush.TEXT) "Taille" else "Épaisseur", color = Color.White, fontSize = fixedSp(12f), modifier = Modifier.width(72.dp))
                         Slider(penSize, { penSize = it }, valueRange = 0.003f..0.05f, modifier = Modifier.weight(1f))
-                        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
-                            Box(Modifier.size((4 + penSize * 480).dp.coerceAtMost(26.dp)).clip(CircleShape).background(penColor))
-                        }
                     }
+                    if (brush == Brush.TEXT) Text("Touche l'image pour ajouter un texte · glisse un texte pour le déplacer", color = Color.White.copy(alpha = 0.6f), fontSize = fixedSp(11f))
                 }
-                Tool.ADJUST -> Column(Modifier.padding(horizontal = 20.dp)) {
+                Tool.ADJUST -> Column(Modifier.padding(horizontal = 16.dp)) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(Param.entries.toList()) { p -> FilterChip(param == p, { param = p }, { Text(p.label, fontSize = fixedSp(12f)) }) }
-                    }
-                    val v = when (param) { Param.BRIGHT -> adj.brightness; Param.CONTRAST -> adj.contrast; Param.SAT -> adj.saturation; Param.WARM -> adj.warmth; Param.VIGNETTE -> adj.vignette * 2f - 1f }
-                    Slider(v, { n ->
-                        adj = when (param) {
-                            Param.BRIGHT -> adj.copy(brightness = n); Param.CONTRAST -> adj.copy(contrast = n)
-                            Param.SAT -> adj.copy(saturation = n); Param.WARM -> adj.copy(warmth = n)
-                            Param.VIGNETTE -> adj.copy(vignette = (n + 1f) / 2f)
+                        items(Param.entries.toList()) { p ->
+                            val on = adj.get(p) != 0f
+                            FilterChip(param == p, { param = p }, { Text(if (on) "${p.label} •" else p.label, fontSize = fixedSp(12f)) })
                         }
-                    }, valueRange = -1f..1f)
+                    }
+                    val v = adj.get(param)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Slider(v, { adj = adj.set(param, it) }, valueRange = if (param.bipolar) -1f..1f else 0f..1f, modifier = Modifier.weight(1f))
+                        Text("${(v * 100).toInt()}", color = Color.White, fontSize = fixedSp(12f), modifier = Modifier.width(40.dp).clickable { adj = adj.set(param, 0f) })
+                    }
+                    Text("Touche la valeur pour remettre à zéro", color = Color.White.copy(alpha = 0.5f), fontSize = fixedSp(11f))
                 }
-                Tool.FILTER -> {
+                Tool.FILTER -> Column {
                     val thumb = remember(cropped) { cropped?.let { Bitmap.createScaledBitmap(it, 120, (120f * it.height / it.width).toInt().coerceAtLeast(1), true).asImageBitmap() } }
+                    if (adj.filter != PhotoFilter.NONE) Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Intensité ${(adj.strength * 100).toInt()} %", color = Color.White, fontSize = fixedSp(12f), modifier = Modifier.width(110.dp))
+                        Slider(adj.strength, { adj = adj.copy(strength = it) }, modifier = Modifier.weight(1f))
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
                         items(PhotoFilter.entries.toList()) { f ->
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { adj = adj.copy(filter = f) }) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { adj = adj.copy(filter = f, strength = 1f) }) {
                                 Box(
                                     Modifier.size(62.dp).clip(RoundedCornerShape(12.dp))
                                         .border(2.dp, if (adj.filter == f) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp)),
@@ -453,7 +666,7 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
         askSave = false
         saving = true
         scope.launch {
-            val bmp = withContext(Dispatchers.Default) { runCatching { render(ctx, m, rot, flip, angle, rect, adj, strokes.toList()) }.getOrNull() }
+            val bmp = withContext(Dispatchers.Default) { runCatching { render(ctx, m, rot, flip, angle, rect, adj, strokes.toList(), texts.toList()) }.getOrNull() }
             if (bmp == null) { saving = false; vm.toast("Échec de l'enregistrement"); return@launch }
             if (replace) {
                 vm.overwrite(m, bmp)
@@ -466,6 +679,19 @@ fun EditorScreen(vm: GalleryViewModel, mediaId: Long) {
         }
     }
 
+    if (showPicker) ColorPickerDialog(penColor, onDismiss = { showPicker = false }, onEyedropper = { showPicker = false; picking = true }) { c ->
+        penColor = c; if (c !in recent) recent.add(0, c); showPicker = false
+    }
+    textAt?.let { at ->
+        var txt by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { textAt = null },
+            title = { Text("Ajouter un texte") },
+            text = { androidx.compose.material3.OutlinedTextField(txt, { txt = it }, singleLine = false, placeholder = { Text("Ton texte") }) },
+            confirmButton = { TextButton({ if (txt.isNotBlank()) texts.add(TextItem(txt, at, penColor, penSize * 5f)); textAt = null }) { Text("Ajouter") } },
+            dismissButton = { TextButton({ textAt = null }) { Text("Annuler") } },
+        )
+    }
     if (askSave) AlertDialog(
         onDismissRequest = { askSave = false },
         title = { Text("Enregistrer") },
@@ -553,4 +779,68 @@ private fun CropView(bmp: Bitmap, rect: Rect, ratio: Float, filter: ColorFilter,
             listOf(r.topLeft, Offset(r.right, r.top), Offset(r.left, r.bottom), r.bottomRight).forEach { drawCircle(Color.White, 7.dp.toPx(), it) }
         }
     }
+}
+
+
+/** Nuancier complet : carré saturation/luminosité, barre de teinte, code hexadécimal, pipette. */
+@Composable
+fun ColorPickerDialog(initial: Color, onDismiss: () -> Unit, onEyedropper: () -> Unit, onPick: (Color) -> Unit) {
+    val hsv = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(initial.toArgb(), it) } }
+    var h by remember { mutableFloatStateOf(hsv[0]) }
+    var sat by remember { mutableFloatStateOf(hsv[1]) }
+    var v by remember { mutableFloatStateOf(hsv[2]) }
+    var alpha by remember { mutableFloatStateOf(initial.alpha) }
+    val color = Color(android.graphics.Color.HSVToColor((alpha * 255).toInt(), floatArrayOf(h, sat, v)))
+    val hueColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, 1f, 1f)))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Couleur") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ComposeCanvas(
+                    Modifier.fillMaxWidth().aspectRatio(1.4f).clip(RoundedCornerShape(14.dp))
+                        .pointerInput(Unit) {
+                            fun set(p: Offset) { sat = (p.x / size.width).coerceIn(0f, 1f); v = 1f - (p.y / size.height).coerceIn(0f, 1f) }
+                            detectTapGestures { set(it) }
+                        }
+                        .pointerInput(Unit) {
+                            detectDragGestures { ch, _ -> ch.consume(); sat = (ch.position.x / size.width).coerceIn(0f, 1f); v = 1f - (ch.position.y / size.height).coerceIn(0f, 1f) }
+                        },
+                ) {
+                    drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.White, hueColor)))
+                    drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
+                    val c = Offset(sat * size.width, (1 - v) * size.height)
+                    drawCircle(Color.White, 11.dp.toPx(), c, style = Stroke(3.dp.toPx()))
+                    drawCircle(Color.Black.copy(alpha = 0.5f), 13.dp.toPx(), c, style = Stroke(1.dp.toPx()))
+                }
+                // Teinte
+                ComposeCanvas(
+                    Modifier.fillMaxWidth().height(26.dp).clip(CircleShape)
+                        .pointerInput(Unit) { detectTapGestures { h = (it.x / size.width).coerceIn(0f, 1f) * 360f } }
+                        .pointerInput(Unit) { detectDragGestures { ch, _ -> ch.consume(); h = (ch.position.x / size.width).coerceIn(0f, 1f) * 360f } },
+                ) {
+                    drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient((0..6).map { Color(android.graphics.Color.HSVToColor(floatArrayOf(it * 60f, 1f, 1f))) }))
+                    drawCircle(Color.White, size.height / 2 - 2.dp.toPx(), Offset(h / 360f * size.width, size.height / 2), style = Stroke(3.dp.toPx()))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Opacité", fontSize = fixedSp(12f), modifier = Modifier.width(64.dp))
+                    Slider(alpha, { alpha = it }, valueRange = 0.1f..1f, modifier = Modifier.weight(1f))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(40.dp).clip(CircleShape).background(color).border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape))
+                    Text("#%06X".format(color.toArgb() and 0xFFFFFF), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    TextButton(onEyedropper) { Icon(Icons.Filled.Colorize, null); Text(" Pipette") }
+                }
+                // Nuances rapides
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0f, 0.2f, 0.4f, 0.6f, 0.8f, 1f).forEach { k ->
+                        val c2 = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, sat, k)))
+                        Box(Modifier.weight(1f).height(22.dp).clip(RoundedCornerShape(6.dp)).background(c2).clickable { v = k })
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ onPick(color) }) { Text("OK") } },
+        dismissButton = { TextButton(onDismiss) { Text("Annuler") } },
+    )
 }
