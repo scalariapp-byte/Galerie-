@@ -195,6 +195,10 @@ class MediaRepository(context: Context) {
         return Details(rows, lat, lon)
     }
 
+    /** Position GPS (EXIF) d'une photo, ou null. */
+    fun latLong(m: Media, withLocation: Boolean): DoubleArray? =
+        if (m.isVideo) null else runCatching { openExif(m, withLocation)?.latLong }.getOrNull()
+
     private fun openExif(m: Media, withLocation: Boolean): ExifInterface? {
         val uris = if (withLocation) listOf(MediaStore.setRequireOriginal(m.uri), m.uri) else listOf(m.uri)
         for (u in uris) {

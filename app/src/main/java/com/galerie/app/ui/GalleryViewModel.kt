@@ -68,6 +68,7 @@ sealed interface Source {
     data class Smart(val kind: SmartKind) : Source
     data class Search(val query: String) : Source
     data object Trash : Source
+    data class Ids(val ids: List<Long>) : Source
     data class Folder(val path: String) : Source
 }
 
@@ -118,6 +119,44 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     var selection by mutableStateOf<Set<Long>>(emptySet())
     var lastViewedId by mutableStateOf<Long?>(null)
     var shareItems by mutableStateOf<List<Media>?>(null)
+
+    // ---------- Carte : positions GPS lues dans l'EXIF, mises en cache ----------
+    val geo = MutableStateFlow<Map<Long, Pair<Double, Double>>>(emptyMap())
+    val geoProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    private var geoJob: Job? = null
+
+    fun loadGeo() {
+        if (geoJob?.isActive == true) return
+        geoJob = viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val file = java.io.File(app.filesDir, "geo.txt")
+            // cache : id;modifié;lat;lon (lat vide = pas de position)
+            val cache = HashMap<Long, Triple<Long, Double, Double>>()
+            runCatching {
+                file.forEachLine { line ->
+                    val p = line.split(';')
+                    if (p.size == 4) cache[p[0].toLong()] = Triple(p[1].toLong(), p[2].toDoubleOrNull() ?: Double.NaN, p[3].toDoubleOrNull() ?: Double.NaN)
+                }
+            }
+            val photos = all.value.filter { !it.isVideo }
+            val todo = photos.filter { cache[it.id]?.first != it.dateModified }
+            val withLoc = Perms.hasLocation(app)
+            fun publish() {
+                geo.value = photos.mapNotNull { m -> cache[m.id]?.takeIf { !it.second.isNaN() }?.let { m.id to (it.second to it.third) } }.toMap()
+            }
+            publish()
+            todo.forEachIndexed { i, m ->
+                val ll = repo.latLong(m, withLoc)
+                cache[m.id] = Triple(m.dateModified, ll?.get(0) ?: Double.NaN, ll?.get(1) ?: Double.NaN)
+                if (i % 40 == 0) { geoProgress.value = i to todo.size; publish() }
+            }
+            geoProgress.value = null
+            publish()
+            if (todo.isNotEmpty()) runCatching {
+                file.writeText(cache.entries.joinToString("\n") { (id, t) -> "$id;${t.first};${if (t.second.isNaN()) "" else t.second};${if (t.third.isNaN()) "" else t.third}" })
+            }
+        }
+    }
     fun share(items: List<Media>) { if (items.isNotEmpty()) shareItems = items }
 
     val timeline: StateFlow<List<Media>> = combine(all, settings.map { it.queryOnly() }.distinctUntilChanged()) { a, s -> resolve(Source.Timeline, a, emptyList(), s) }
@@ -198,6 +237,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         }
         is Source.Search -> sort(search(source.query, a), s)
         Source.Trash -> t.sortedByDescending { it.dateModified }
+        is Source.Ids -> source.ids.toSet().let { set -> sort(a.filter { it.id in set }, s) }
         is Source.Folder -> sort(a.filter { it.relativePath == source.path }, s)
     }
 

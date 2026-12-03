@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -201,6 +202,7 @@ private data class Tab(val icon: ImageVector, val label: String)
 fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
     val tabs = listOf(
         Tab(Icons.Filled.Image, "Galerie"),
+        Tab(Icons.Outlined.Map, "Carte"),
         Tab(Icons.Outlined.Folder, "Albums"),
     )
     Surface(

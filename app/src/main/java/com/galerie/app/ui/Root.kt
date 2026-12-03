@@ -173,13 +173,14 @@ private fun HomeScreen(vm: GalleryViewModel, partial: Boolean, onRequestMore: ()
     val holder = rememberSaveableStateHolder()
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val contentPad = PaddingValues(bottom = navInset + 60.dp)
-    val tab = vm.tab.coerceIn(0, 1)
+    val tab = vm.tab.coerceIn(0, 2)
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
     Box(Modifier.fillMaxSize()) {
         GlowBackground()
         holder.SaveableStateProvider(tabs[tab]) {
             when (tab) {
                 0 -> PhotosTab(vm, contentPad)
+                1 -> MapTab(vm, contentPad)
                 else -> AlbumsTab(vm, contentPad)
             }
         }
@@ -237,7 +238,7 @@ private fun NavPill(icon: androidx.compose.ui.graphics.vector.ImageVector, label
     }
 }
 
-private fun rememberSaveableStateHolderKeyed() = listOf("tab-photos", "tab-albums")
+private fun rememberSaveableStateHolderKeyed() = listOf("tab-photos", "tab-map", "tab-albums")
 
 @Composable
 private fun PermissionScreen(onGrant: () -> Unit, onSettings: () -> Unit) {
