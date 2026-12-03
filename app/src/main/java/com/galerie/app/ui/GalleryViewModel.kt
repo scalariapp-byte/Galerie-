@@ -138,7 +138,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
                     if (p.size == 4) cache[p[0].toLong()] = Triple(p[1].toLong(), p[2].toDoubleOrNull() ?: Double.NaN, p[3].toDoubleOrNull() ?: Double.NaN)
                 }
             }
-            val photos = all.value.filter { !it.isVideo }
+            val photos = all.value // photos ET vidéos : tout ce qui a un lieu
             val todo = photos.filter { cache[it.id]?.first != it.dateModified }
             val withLoc = Perms.hasLocation(app)
             fun publish() {
@@ -371,6 +371,13 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         scheduleReload()
+    }
+
+    fun captureFrame(m: Media, positionMs: Long) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { repo.captureFrame(m, positionMs) }
+            toast(if (ok) "Image enregistrée dans « Captures vidéo »" else "Capture impossible")
+        }
     }
 
     fun setWallpaper(m: Media, flags: Int, moveAfter: Boolean = true) {

@@ -16,6 +16,7 @@ import com.galerie.app.ui.Format
 import kotlin.math.roundToInt
 
 class MediaRepository(context: Context) {
+    private val appCtx: Context = context.applicationContext
     private val resolver: ContentResolver = context.applicationContext.contentResolver
 
     val filesUri: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -197,7 +198,40 @@ class MediaRepository(context: Context) {
 
     /** Position GPS (EXIF) d'une photo, ou null. */
     fun latLong(m: Media, withLocation: Boolean): DoubleArray? =
-        if (m.isVideo) null else runCatching { openExif(m, withLocation)?.latLong }.getOrNull()
+        if (m.isVideo) videoLatLong(m, withLocation) else runCatching { openExif(m, withLocation)?.latLong }.getOrNull()
+
+    /** Position d'une vidéo (métadonnée ISO 6709, ex. « +48.8566+002.3522/ »). */
+    private fun videoLatLong(m: Media, withLocation: Boolean): DoubleArray? {
+        val uris = if (withLocation) listOf(MediaStore.setRequireOriginal(m.uri), m.uri) else listOf(m.uri)
+        for (u in uris) {
+            val loc = runCatching {
+                android.media.MediaMetadataRetriever().run {
+                    try { setDataSource(appCtx, u); extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_LOCATION) } finally { release() }
+                }
+            }.getOrNull() ?: continue
+            val g = Regex("([+-]\\d+(?:\\.\\d+)?)([+-]\\d+(?:\\.\\d+)?)").find(loc)?.groupValues ?: continue
+            val la = g[1].toDoubleOrNull(); val lo = g[2].toDoubleOrNull()
+            if (la != null && lo != null && !(la == 0.0 && lo == 0.0)) return doubleArrayOf(la, lo)
+        }
+        return null
+    }
+
+    /** Enregistre l'image de la vidéo à l'instant donné (pleine résolution) dans « Captures vidéo ». */
+    fun captureFrame(m: Media, positionMs: Long): Boolean = runCatching {
+        val bmp = android.media.MediaMetadataRetriever().run {
+            try { setDataSource(appCtx, m.uri); getFrameAtTime(positionMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST) } finally { release() }
+        } ?: return false
+        val values = ContentValues().apply {
+            put(MediaColumns.DISPLAY_NAME, m.name.substringBeforeLast('.') + "_" + Format.duration(positionMs).replace(":", "-") + ".jpg")
+            put(MediaColumns.MIME_TYPE, "image/jpeg")
+            put(MediaColumns.RELATIVE_PATH, "Pictures/Captures vidéo/")
+            put(MediaColumns.IS_PENDING, 1)
+        }
+        val dst = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)!!
+        resolver.openOutputStream(dst)!!.use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it) }
+        resolver.update(dst, ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }, null, null)
+        true
+    }.getOrDefault(false)
 
     private fun openExif(m: Media, withLocation: Boolean): ExifInterface? {
         val uris = if (withLocation) listOf(MediaStore.setRequireOriginal(m.uri), m.uri) else listOf(m.uri)

@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Wallpaper
@@ -186,7 +187,7 @@ fun ViewerScreen(vm: GalleryViewModel, source: Source, startId: Long) {
             val m = items.getOrNull(page) ?: return@HorizontalPager
             val onTap = { if (slideshow) slideshow = false else chrome = !chrome }
             if (m.isVideo) {
-                VideoPage(m, active = page == pager.settledPage, player = player, autoplay = settings.autoplay || slideshow, controls = chrome && !slideshow, onTap = onTap)
+                VideoPage(m, active = page == pager.settledPage, player = player, autoplay = settings.autoplay || slideshow, controls = chrome && !slideshow, onTap = onTap, vmCapture = { mm, pos -> vm.captureFrame(mm, pos) })
             } else {
                 ImagePage(m.uri, m.dateModified, m.name, onTap)
             }
@@ -354,7 +355,7 @@ fun rememberPlayer(loop: Boolean): ExoPlayer {
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun VideoPage(m: Media, active: Boolean, player: ExoPlayer, autoplay: Boolean, controls: Boolean, onTap: () -> Unit) {
+private fun VideoPage(m: Media, active: Boolean, player: ExoPlayer, autoplay: Boolean, controls: Boolean, onTap: () -> Unit, vmCapture: (Media, Long) -> Unit = { _, _ -> }) {
     Box(Modifier.fillMaxSize()) {
         var ready by remember(m.id) { mutableStateOf(false) }
         if (active) {
@@ -461,13 +462,13 @@ private fun VideoPage(m: Media, active: Boolean, player: ExoPlayer, autoplay: Bo
             "2× ▶▶", color = Color.White, fontWeight = FontWeight.Bold,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 90.dp).background(Color(0x99000000), CircleShape).padding(horizontal = 14.dp, vertical = 6.dp),
         )
-        if (active) VideoControls(player, controls)
+        if (active) VideoControls(player, controls, onCapture = { pos -> vmCapture(m, pos) })
         else Icon(Icons.Filled.PlayCircle, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.Center).size(72.dp))
     }
 }
 
 @Composable
-private fun BoxScope.VideoControls(player: ExoPlayer, visible: Boolean) {
+private fun BoxScope.VideoControls(player: ExoPlayer, visible: Boolean, onCapture: ((Long) -> Unit)? = null) {
     var playing by remember { mutableStateOf(player.isPlaying) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
@@ -521,6 +522,9 @@ private fun BoxScope.VideoControls(player: ExoPlayer, visible: Boolean) {
                             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                         else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 }) { Icon(Icons.Filled.ScreenRotation, "Pivoter", tint = Color.White) }
+                if (onCapture != null) IconButton({ onCapture(player.currentPosition) }) {
+                    Icon(Icons.Filled.PhotoCamera, "Capturer cette image", tint = Color.White)
+                }
                 IconButton({ muted = !muted; player.volume = if (muted) 0f else 1f }) {
                     Icon(if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, "Son", tint = Color.White)
                 }
